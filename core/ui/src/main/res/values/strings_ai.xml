@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_subtitle">AI subtitles</string>
+    <string name="ai_subtitle_desc">Speech-to-text, Thai translation, custom prompt, API keys</string>
+    <string name="ai_translate_ahead">AI subs</string>
+</resources>
