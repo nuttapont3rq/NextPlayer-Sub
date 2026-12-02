@@ -156,15 +156,16 @@ dependencies {
     // AI subtitles (ported from SubXPlayerClone). sherpa-onnx AAR is downloaded into app/libs by CI
     // (or put it there manually): https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
-    implementation("com.squareup.okhttp3:okhttp:${libs.versions.okhttp.get()}")
+    implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:${libs.versions.kotlinxCoroutines.get()}")
-    implementation("com.google.mlkit:translate:17.0.3")
-    implementation("com.google.mlkit:language-id:17.0.6")
+    implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.google.mlkit.translate)
+    implementation(libs.google.mlkit.languageId)
 
     testImplementation(libs.junit4)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
     androidTestImplementation(project(":core:domain"))
     androidTestImplementation(libs.androidx.datastore.core)

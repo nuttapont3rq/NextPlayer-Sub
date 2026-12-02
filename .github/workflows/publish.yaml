@@ -7,6 +7,8 @@ on:
 
 jobs:
   publish:
+    # Upstream-only automation: pushing release/v* in a fork must not attempt a Play upload.
+    if: github.repository == 'anilbeesetti/nextplayer'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

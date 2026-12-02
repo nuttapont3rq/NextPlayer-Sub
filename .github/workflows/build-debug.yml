@@ -1,8 +1,9 @@
-name: Build Debug APK (personal)
+name: Build, test and lint (personal fork)
 
 on:
   push:
     branches: [ main ]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -23,23 +24,27 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # sherpa-onnx 2.0.3 AAR (GitHub release v2.0.3, ~50 MB). Skipped if an .aar is already in app/libs.
+      # sherpa-onnx 2.0.3 AAR (~50 MB) is not on Maven; the script pins its SHA-256.
       - name: Get sherpa-onnx AAR
-        env:
-          SHERPA_VERSION: "2.0.3"
-          SHERPA_SHA256: "4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50"
-        run: |
-          mkdir -p app/libs
-          if ls app/libs/*.aar >/dev/null 2>&1; then
-            echo "Using committed AAR:"; ls -lh app/libs; exit 0
-          fi
-          curl -fL --retry 3 -o "app/libs/sherpa-onnx-${SHERPA_VERSION}.aar" \
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VERSION}/sherpa-onnx-${SHERPA_VERSION}.aar"
-          echo "${SHERPA_SHA256}  app/libs/sherpa-onnx-${SHERPA_VERSION}.aar" | sha256sum -c -
-          ls -lh app/libs
+        run: ./tools/fetch-sherpa-onnx.sh
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Unit tests
+        run: ./gradlew test --stacktrace
+
+      - name: Kotlin formatting
+        run: ./gradlew ktlintCheck
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/**
+            **/build/reports/ktlint/**
+          retention-days: 7
 
       - uses: actions/upload-artifact@v4
         with:

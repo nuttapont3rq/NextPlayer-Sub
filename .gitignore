@@ -31,6 +31,9 @@ google-services.json
 # Android Profiling
 *.hprof
 
+# Downloaded native AAR (see tools/fetch-sherpa-onnx.sh)
+app/libs/*.aar
+
 # ffmpeg
 nextlib/ffmpeg/build
 nextlib/ffmpeg/output

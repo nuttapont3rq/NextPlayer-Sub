@@ -3,9 +3,12 @@ on:
   push:
     branches:
       - 'bump/v*.*.*'
+  workflow_dispatch:
 
 jobs:
   bump-version-and-open-pr:
+    # Upstream-only automation: a fork must never open release PRs on the upstream repository.
+    if: github.repository == 'anilbeesetti/nextplayer'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
