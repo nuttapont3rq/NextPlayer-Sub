@@ -53,6 +53,8 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
     private val _cues = MutableStateFlow<List<AiCue>>(emptyList())
     private val _status = MutableStateFlow("พร้อม")
     override val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+    private val _networkConsent = MutableStateFlow(prefs.getBoolean(KEY_CONSENT, false))
+    override val networkConsent: StateFlow<Boolean> = _networkConsent.asStateFlow()
     override val cues: StateFlow<List<AiCue>> = _cues.asStateFlow()
     override val status: StateFlow<String> = _status.asStateFlow()
 
@@ -76,7 +78,19 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
     private var startJob: Job? = null
     private var downloadJob: Job? = null
 
+    override fun grantNetworkConsent() {
+        if (_networkConsent.value) return
+        _networkConsent.value = true
+        prefs.edit().putBoolean(KEY_CONSENT, true).apply()
+        AiLog.i("network consent granted for AI subtitle translation")
+        if (_enabled.value) startForCurrent()
+    }
+
     override fun setEnabled(value: Boolean) {
+        if (value && !_networkConsent.value) {
+            _status.value = "ยังไม่ได้ยอมรับการส่งข้อความซับไปยังผู้ให้บริการ AI"
+            return
+        }
         _enabled.value = value
         prefs.edit().putBoolean(KEY_ENABLED, value).apply()
         if (value) {
@@ -136,6 +150,10 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
     override fun enqueueCurrentInBackground() {
         val uri = currentUri ?: run {
             _status.value = "ยังไม่มีวิดีโอที่กำลังเล่น"
+            return
+        }
+        if (!_networkConsent.value) {
+            _status.value = "ต้องยอมรับการส่งข้อความซับไปแปลบนคลาวด์ก่อน"
             return
         }
         if (uri.scheme != "content" && uri.scheme != "file") {
@@ -264,5 +282,6 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
 
     private companion object {
         const val KEY_ENABLED = "enabled"
+        const val KEY_CONSENT = "cloud_consent_ok"
     }
 }

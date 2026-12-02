@@ -104,6 +104,12 @@ fun AiSettingsForm(
             modifier = Modifier.fillMaxWidth(),
         )
 
+        Text(
+            "คีย์ถูกเก็บไว้ในเครื่องนี้เท่านั้น (ไม่ถูกสำรองขึ้นคลาวด์) และใช้ส่งเฉพาะข้อความบทพูดไปแปล",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
         Text("Groq", style = MaterialTheme.typography.titleSmall)
         OutlinedTextField(
             value = groqKeys,

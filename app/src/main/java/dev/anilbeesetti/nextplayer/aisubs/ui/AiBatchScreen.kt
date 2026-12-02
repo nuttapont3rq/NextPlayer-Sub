@@ -6,8 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -70,7 +68,6 @@ fun AiBatchScreen(onNavigateUp: () -> Unit) {
     var mode by remember { mutableStateOf(prefs.saveMode) }
     var autoSave by remember { mutableStateOf(prefs.autoSave) }
     var wifiOnly by remember { mutableStateOf(prefs.wifiOnly) }
-    var hasAllFiles by remember { mutableStateOf(hasAllFilesAccess()) }
 
     var treeUri by remember { mutableStateOf(prefs.customTreeUri) }
     val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -149,16 +146,11 @@ fun AiBatchScreen(onNavigateUp: () -> Unit) {
                             )
                             OutlinedButton(onClick = { treePicker.launch(null) }) { Text("เลือกโฟลเดอร์เก็บ .srt") }
                         }
-                        if (mode == SaveMode.BESIDE_VIDEO && !hasAllFiles) {
+                        if (mode == SaveMode.BESIDE_VIDEO) {
                             Text(
-                                "ยังไม่ได้เปิด All files access — ตอนนี้จะเซฟที่ Download/NextSub แทน",
+                                "Android 11 ขึ้นไปมักไม่อนุญาตให้เขียนข้างไฟล์วิดีโอ — ถ้าเขียนไม่ได้ ระบบจะเซฟที่ Download/NextSub",
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            OutlinedButton(onClick = {
-                                openAllFilesSettings(context)
-                                hasAllFiles = hasAllFilesAccess()
-                            }) { Text("เปิด All files access") }
-                            TextButton(onClick = { hasAllFiles = hasAllFilesAccess() }) { Text("ตรวจสิทธิ์อีกครั้ง") }
                         }
                         Row(
                             Modifier.fillMaxWidth(),
@@ -247,18 +239,3 @@ private fun statusLabel(s: BatchStatus) = when (s) {
     BatchStatus.CANCELED -> "ยกเลิก"
 }
 
-private fun hasAllFilesAccess(): Boolean =
-    Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
-
-private fun openAllFilesSettings(context: Context) {
-    val uri = Uri.parse("package:${context.packageName}")
-    val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }.onFailure {
-        runCatching {
-            context.startActivity(
-                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }
-    }
-}

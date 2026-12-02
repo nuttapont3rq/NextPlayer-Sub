@@ -106,6 +106,16 @@ interface AiSubtitleProvider {
     fun loadSettings(): AiKeySettings
 
     fun saveSettings(settings: AiKeySettings)
+
+    /**
+     * Whether the user agreed that recognized subtitle text (the spoken dialogue of the video) may
+     * be sent to the cloud translation providers configured in [loadSettings]. The engine refuses to
+     * start until this is true, so a fresh install never uploads content silently.
+     */
+    val networkConsent: StateFlow<Boolean>
+
+    /** Records the user's agreement and starts the engine if it was already switched on. */
+    fun grantNetworkConsent()
 }
 
 /** Set once from Application.onCreate; stays null if the AI engine is not installed. */

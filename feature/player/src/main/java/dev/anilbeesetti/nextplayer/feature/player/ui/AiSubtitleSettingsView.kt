@@ -67,7 +67,9 @@ fun AiSubtitleControls(
     val enabled by provider.enabled.collectAsState()
     val status by provider.status.collectAsState()
     val display by provider.display.collectAsState()
+    val consent by provider.networkConsent.collectAsState()
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var askConsent by remember { mutableStateOf(false) }
 
     val scrollModifier = if (scrollable) {
         Modifier.verticalScroll(rememberScrollState())
@@ -81,7 +83,14 @@ fun AiSubtitleControls(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        SwitchRow("เปิดซับ AI (ถอดเสียง + แปลไทย)", enabled) { provider.setEnabled(it) }
+        SwitchRow("เปิดซับ AI (ถอดเสียง + แปลไทย)", enabled) { turnOn ->
+            if (turnOn && !consent) askConsent = true else provider.setEnabled(turnOn)
+        }
+        if (!consent) Text(
+            text = "ยังไม่ได้ยอมรับการส่งข้อความซับออกไปแปลบนคลาวด์ — ระบบจะถามอีกครั้งเมื่อเปิดใช้งาน",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Text(
             text = status,
             style = MaterialTheme.typography.bodySmall,
@@ -144,6 +153,30 @@ fun AiSubtitleControls(
             onClick = { provider.updateDisplay(AiDisplaySettings()) },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("คืนค่าการแสดงผลเริ่มต้น") }
+    }
+
+    if (askConsent) {
+        AlertDialog(
+            onDismissRequest = { askConsent = false },
+            title = { Text("ข้อความซับจะถูกส่งออกไปแปล") },
+            text = {
+                Text(
+                    "เพื่อแปลซับ AI ต้องส่งข้อความที่ถอดเสียงได้ (บทพูดในวิดีโอ) ไปยังผู้ให้บริการที่คุณตั้งค่าไว้ " +
+                        "(ค่าเริ่มต้น: Groq และ OpenRouter) ผู้ให้บริการเหล่านั้นจะเห็นเนื้อหาบทพูดของคุณ\n\n" +
+                        "• API key เก็บไว้ในเครื่องนี้เท่านั้น ไม่ถูกสำรองขึ้นคลาวด์\n" +
+                        "• ถ้าไม่มีคีย์หรือแปลไม่สำเร็จ ระบบจะใช้ ML Kit บนเครื่องแทน (ไม่ส่งข้อมูลออก)\n" +
+                        "• ไฟล์วิดีโอไม่ถูกอัปโหลด มีเพียงข้อความบทพูดเท่านั้น",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askConsent = false
+                    provider.grantNetworkConsent()
+                    provider.setEnabled(true)
+                }) { Text("ยอมรับและเปิดใช้งาน") }
+            },
+            dismissButton = { TextButton(onClick = { askConsent = false }) { Text("ไม่ตอนนี้") } },
+        )
     }
 
     if (showSettingsDialog) {

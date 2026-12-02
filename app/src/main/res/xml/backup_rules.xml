@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older that API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+   Backup rules (API < 31). Kept in sync with res/xml/data_extraction_rules.xml.
+   API keys live in plain SharedPreferences, so they must never leave the device:
+   cloud backup and device-to-device transfer both exclude them. The 239 MB
+   sense-voice model is re-downloadable, so backing it up would only waste quota.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <!-- API keys / prompts / batch settings: device-local only. -->
+    <exclude domain="sharedpref" path="subx_ai_settings.xml" />
+    <exclude domain="sharedpref" path="ai_subs_ui.xml" />
+    <exclude domain="sharedpref" path="ai_batch.xml" />
+
+    <!-- Speech model + AI subtitle cache are large and reproducible. -->
+    <exclude domain="file" path="sensevoice/" />
+    <exclude domain="file" path="ai_log.txt" />
+    <exclude domain="cache" path="." />
 </full-backup-content>

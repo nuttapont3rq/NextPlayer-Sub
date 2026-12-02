@@ -17,7 +17,7 @@ enum class SrtFormat(val label: String) {
 }
 
 enum class SaveMode(val label: String) {
-    BESIDE_VIDEO("ข้างไฟล์วิดีโอ (ต้องเปิด All files access)"),
+    BESIDE_VIDEO("ข้างไฟล์วิดีโอ (ถ้าเขียนไม่ได้จะเซฟที่ Download)"),
     DOWNLOADS("โฟลเดอร์ Download/NextSub"),
     CUSTOM_FOLDER("โฟลเดอร์ที่เลือกเอง"),
 }
@@ -99,15 +99,17 @@ object SrtSaver {
             }
         }
         if (mode == SaveMode.BESIDE_VIDEO) {
+            // No MANAGE_EXTERNAL_STORAGE: writing next to the video only works when the folder is
+            // actually writable by this app (pre-scoped-storage devices, or a file path we own).
+            // Anything else falls back to the public Download folder, which never needs a permission.
             val videoPath = queryPath(context, videoUri)
-            val manager = Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
-            if (videoPath != null && manager) {
-                val out = File(File(videoPath).parentFile, srtName)
+            val writeFailure = runCatching {
+                val out = File(File(videoPath ?: error("no path")).parentFile, srtName)
                 out.writeText(text)
-                return@runCatching out.absolutePath
-            }
-            note = if (videoPath == null) " (หาที่อยู่ไฟล์วิดีโอไม่ได้ จึงเซฟที่ Download)"
-            else " (ยังไม่ได้เปิด All files access จึงเซฟที่ Download)"
+                out.absolutePath
+            }.getOrNull()
+            if (writeFailure != null) return@runCatching writeFailure
+            note = " (เขียนข้างไฟล์ไม่ได้ จึงเซฟที่ Download/NextSub)"
         }
         saveToDownloads(context, srtName, text) + note
     }
