@@ -32,20 +32,28 @@ object SrtCacheManager {
         outputFile.writeText(text)
     }
 
+    /**
+     * Tolerant reader: the index line is optional, the timing line is found by searching, and any
+     * number of text lines is joined (translation first, then the source), so hand-edited files and
+     * multi-line cues survive a round trip.
+     */
     fun loadFromSrt(file: File): List<SubtitleCue> {
         if (!file.exists()) return emptyList()
-        val blocks = file.readText().trim().split(Regex("\r?\n\r?\n"))
+        val blocks = file.readText().replace("\r\n", "\n").split(Regex("\n\s*\n"))
         val list = mutableListOf<SubtitleCue>()
-        blocks.forEachIndexed { index, block ->
-            val lines = block.lines().map { it.trim() }.filter { it.isNotEmpty() }
-            if (lines.size >= 3 && lines[1].contains("-->")) {
-                val parts = lines[1].split("-->")
-                val start = parseTime(parts[0].trim())
-                val end = parseTime(parts[1].trim())
-                val trans = lines[2]
-                val src = if (lines.size >= 4) lines[3] else trans
-                list.add(SubtitleCue(start.toInt(), start, end, src, trans))
-            }
+        for (block in blocks) {
+            val lines = block.lines().map { it.trim() }.dropLastWhile { it.isEmpty() }
+            val timingIndex = lines.indexOfFirst { it.contains("-->") }
+            if (timingIndex < 0) continue
+            val parts = lines[timingIndex].split("-->")
+            if (parts.size != 2) continue
+            val start = parseTime(parts[0].trim())
+            val end = parseTime(parts[1].trim())
+            val text = lines.drop(timingIndex + 1).filter { it.isNotEmpty() }
+            if (text.isEmpty() || end <= start) continue
+            val translated = text.first()
+            val source = if (text.size > 1) text.drop(1).joinToString("\n") else translated
+            list.add(SubtitleCue(start.toInt(), start, end, source, translated))
         }
         return list
     }

@@ -2,9 +2,8 @@ package dev.anilbeesetti.nextplayer.aisubs
 
 import android.content.Context
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,7 +12,8 @@ import kotlinx.coroutines.flow.update
 /** In-memory ring buffer (+ best-effort file) of AI subtitle events, shown in the log screen. */
 object AiLog {
     private const val MAX_LINES = 500
-    private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    // DateTimeFormatter is immutable/thread-safe, unlike SimpleDateFormat.
+    private val fmt = DateTimeFormatter.ofPattern("HH:mm:ss")
     private val _lines = MutableStateFlow<List<String>>(emptyList())
     val lines: StateFlow<List<String>> = _lines.asStateFlow()
 
@@ -25,7 +25,7 @@ object AiLog {
     }
 
     fun log(level: String, msg: String) {
-        val line = "${fmt.format(Date())} $level $msg"
+        val line = "${LocalTime.now().format(fmt)} $level $msg"
         _lines.update { (it + line).takeLast(MAX_LINES) }
         runCatching {
             file?.let { f ->

@@ -28,9 +28,11 @@ class MlKitOfflineTranslator : LocalOfflineTranslator {
     override suspend fun translateLine(sourceText: String): String? = runCatching {
         val detected = langIdentifier.identifyLanguage(sourceText).await()
         val srcLang = when {
+            // "und" (undetermined) used to fall through to Chinese and produce nonsense.
             detected.startsWith("ja") -> TranslateLanguage.JAPANESE
             detected.startsWith("ko") -> TranslateLanguage.KOREAN
-            else -> TranslateLanguage.CHINESE
+            detected.startsWith("zh") -> TranslateLanguage.CHINESE
+            else -> return@runCatching null
         }
         val client = clientFor(srcLang)
         if (srcLang !in downloaded) {

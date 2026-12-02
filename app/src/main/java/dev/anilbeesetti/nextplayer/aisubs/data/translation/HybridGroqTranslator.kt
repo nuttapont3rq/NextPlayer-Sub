@@ -3,6 +3,7 @@ package dev.anilbeesetti.nextplayer.aisubs.data.translation
 import dev.anilbeesetti.nextplayer.aisubs.data.settings.ApiKeySettingsStore
 import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -35,6 +36,11 @@ class HybridGroqTranslator(
     private val groqRoundRobin = AtomicInteger(0)
     private val fallbackRoundRobin = AtomicInteger(0)
     private val keyCooldownUntilMs = ConcurrentHashMap<String, Long>()
+
+    private companion object {
+        const val MAX_RETRIES = 2
+        const val RETRY_BASE_DELAY_MS = 400L
+    }
 
     private val refusalMarkers = listOf(
         "cannot fulfill", "cannot translate", "i cannot", "as an ai",
@@ -118,7 +124,7 @@ class HybridGroqTranslator(
         lines.joinToString("\n")
     }
 
-    private fun callWithKeyRotation(
+    private suspend fun callWithKeyRotation(
         keys: List<String>,
         counter: AtomicInteger,
         url: String,
@@ -128,6 +134,8 @@ class HybridGroqTranslator(
         contextLines: List<String>
     ): Map<Int, String> {
         val now = System.currentTimeMillis()
+        // Drop stale cooldowns so the map cannot grow forever when keys are replaced.
+        if (keyCooldownUntilMs.size > 16) keyCooldownUntilMs.entries.removeIf { it.value < now }
         val total = keys.size
         val startIdx = (counter.getAndIncrement() and Int.MAX_VALUE) % total
 
@@ -136,7 +144,7 @@ class HybridGroqTranslator(
             val cooldownUntil = keyCooldownUntilMs[key] ?: 0L
             if (now < cooldownUntil && total > 1) continue
 
-            val (httpCode, parsedMap) = executeSingleRequest(url, key, model, disableGroqReasoning, cues, contextLines)
+            val (httpCode, parsedMap) = executeWithRetry(url, key, model, disableGroqReasoning, cues, contextLines)
             lastHttpCode = httpCode
             if (httpCode == 429) {
                 // พักคีย์ที่ติด Rate Limit 60 วินาที แล้ววนไปลองคีย์ตัวถัดไปทันที
@@ -146,6 +154,30 @@ class HybridGroqTranslator(
             if (parsedMap.isNotEmpty()) return parsedMap
         }
         return emptyMap()
+    }
+
+    /**
+     * One retry ladder per key: network failures (-1) and 5xx are transient, so back off briefly
+     * before giving up. 4xx (bad key, bad model, refusal) must not be retried.
+     */
+    private suspend fun executeWithRetry(
+        url: String,
+        key: String,
+        model: String,
+        disableGroqReasoning: Boolean,
+        cues: List<SubtitleCue>,
+        contextLines: List<String>
+    ): Pair<Int, Map<Int, String>> {
+        var backoffMs = RETRY_BASE_DELAY_MS
+        var result = executeSingleRequest(url, key, model, disableGroqReasoning, cues, contextLines)
+        repeat(MAX_RETRIES) {
+            val transient = result.first == -1 || result.first >= 500
+            if (!transient || result.second.isNotEmpty()) return result
+            delay(backoffMs)
+            backoffMs *= 2
+            result = executeSingleRequest(url, key, model, disableGroqReasoning, cues, contextLines)
+        }
+        return result
     }
 
     private fun executeSingleRequest(
