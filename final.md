@@ -32,6 +32,7 @@
 | `out/nextplayer-sub-0.21.0-universal.apk` | 284 MB | APK รวมทุก ABI (emulator/x86) |
 | `out/nextplayers-sub-fixed.zip` | 18 MB | ซอร์สที่แก้แล้ว + git history 6 คอมมิต + เอกสาร |
 | `nextplayer-sub-review.md` | — | รีวิวเชิงลึกตอนต้น (ปัญหา + เลขบรรทัด) |
+| `ARCHITECTURE.md` | — | แผนที่โครงสร้างแอป (โมดูล/เส้นทางข้อมูล/จุดต่อขยาย) |
 | `final.md` | — | ไฟล์นี้ |
 
 ในซิปมี:
@@ -58,7 +59,7 @@ tools/fetch-sherpa-onnx.sh  ← ดาวน์โหลด AAR + ตรวจ s
 | **P4** Architecture | `SrtCacheRepository` (ที่เดียวคำนวณ hash/แคช) — player กับ batch ใช้ร่วม | `SrtCacheRepository.kt` (ใหม่) |
 | **P5** Testing | 17 เทสต์: SRT round-trip, 3 รูปแบบ SRT, fallback/429/refusal/offline, parsing คีย์ | `app/src/test/.../aisubs/` |
 | **P6** DevOps | CI รัน test + ktlint (JDK 21), อัป APK ก่อน gate, guard workflow ของ upstream, ย้าย dep เข้า version catalog | `.github/workflows/*`, `libs.versions.toml` |
-| **P7** UI/UX | consent dialog, แถบ progress ดาวน์โหลดโมเดล, ซ่อน API key ใน 10 วิ, empty state ของ log | `AiSubtitleSettingsView.kt`, `AiSettingsForm.kt`, `AiLogScreen.kt` |
+| **P7** UI/UX | consent dialog, ช่อง custom prompt แบบถาวร, แถบ progress ดาวน์โหลดโมเดล, ซ่อน API key ใน 10 วิ, empty state ของ log, **สำรอง/กู้คืนการตั้งค่า AI (JSON)** | `AiSubtitleSettingsView.kt`, `AiSettingsForm.kt`, `AiLogScreen.kt` |
 | **P8** i18n | ยังไม่เริ่ม — มีแผนย้าย 129 สตริง + เปลี่ยน `String status` → `AiStatus` | แผนใน `docs/worklog/P8-i18n.md` |
 | **P9** Release | Play policy checklist, Data safety, GPLv3, คำเตือน signing | `docs/worklog/P9-release-readiness.md` |
 
@@ -107,10 +108,11 @@ git clone https://github.com/nuttapont3rq/NextPlayer-Sub && cd NextPlayer-Sub
 1. **ยังไม่ทดสอบบนเครื่องจริง** — โดยเฉพาะ: ติดตั้ง, ขอสิทธิ์, โหลดโมเดล 239 MB, ถอดเสียงภาษาไทย/ญี่ปุ่น, overlay ทับวิดีโอ
 2. **Robolectric รันบน Android/ARM ไม่ได้** (ขาด `conscrypt_openjdk_jni-linux-aarch_64`) → เทสต์กลุ่มนี้ต้องพึ่ง CI
 3. **ktlint ยังไม่เคยเขียว** — โค้ดใหม่ (โดยเฉพาะ test) อาจต้อง `./gradlew ktlintFormat` 1 ครั้ง
-4. **engine ยังซ้ำ** — player กับ batch ถือ recognizer คนละตัว (RAM ~500 MB ถ้ารันพร้อมกัน) → แผนอยู่ใน P4
-5. **i18n ยังไม่ทำ** — 129 สตริงไทย hardcode
-6. **fork ตามหลัง upstream 1 คอมมิต** (`#2161`) ซึ่งแตะ `SubtitleView.kt` ที่เราแก้ → rebase จะ conflict
-7. **Play Store** — GPLv3 + third-party LLM + `All files access` (ลบแล้ว) ต้องเตรียม Data safety ให้ครบ
+4. **เทสต์ layout 2 ตัวถูก `@Ignore`** — `AI_SUBTITLE` ทำให้ more-options grid มี 6 ปุ่ม ต้องคำนวณตำแหน่งใหม่ (P7)
+5. **engine ยังซ้ำ** — player กับ batch ถือ recognizer คนละตัว (RAM ~500 MB ถ้ารันพร้อมกัน) → แผนอยู่ใน P4
+6. **i18n ยังไม่ทำ** — 129 สตริงไทย hardcode
+7. **fork ตามหลัง upstream 1 คอมมิต** (`#2161`) ซึ่งแตะ `SubtitleView.kt` ที่เราแก้ → rebase จะ conflict
+8. **Play Store** — GPLv3 + third-party LLM + `All files access` (ลบแล้ว) ต้องเตรียม Data safety ให้ครบ
 
 ---
 
