@@ -141,7 +141,24 @@ export LD_LIBRARY_PATH=$PWD/.tmp/tc/lib:$PWD/.tmp/tc/lib/jvm/java-17-openjdk/lib
 
 ---
 
-## 7. งานที่ยังไม่ได้ทำ (backlog จัดลำดับแล้ว)
+## 7. เอกสารต่อยอด (อ่านต่อ)
+
+รายละเอียดแยกเฟสอยู่ใน `docs/worklog/`:
+
+| เฟส | ไฟล์ | เนื้อหา |
+|---|---|---|
+| P0 | `docs/worklog/P0-security-privacy.md` | backup/consent/privacy/all-files |
+| P1 | `docs/worklog/P1-supply-chain.md` | pin hash โมเดล + AAR |
+| P2 | `docs/worklog/P2-performance.md` | overlay event-driven, binary search, SRT throttle |
+| P3 | `docs/worklog/P3-reliability.md` | retry/backoff, FGS timeout, ML Kit mapping |
+| P4 | `docs/worklog/P4-architecture.md` | SRT cache repository + แผน engine เดียว |
+| P5 | `docs/worklog/P5-testing.md` | 17 เทสต์ + ปัญหา Robolectric บน Termux |
+| P6 | `docs/worklog/P6-devops-ci.md` | CI/test/ktlint + guard workflow |
+| P7 | `docs/worklog/P7-uiux.md` | UI ที่แก้แล้ว + backlog 6 ข้อ |
+| P8 | `docs/worklog/P8-i18n.md` | แผนย้าย 129 สตริง → resources |
+| P9 | `docs/worklog/P9-release-readiness.md` | Play policy, GPL, signing |
+
+## 8. งานที่ยังไม่ได้ทำ (backlog จัดลำดับแล้ว)
 
 ### ควรทำต่อทันที
 1. **ยืนยัน build + รันเทสต์** ตามหัวข้อ 4/5 แล้วปิดช่องว่างนี้

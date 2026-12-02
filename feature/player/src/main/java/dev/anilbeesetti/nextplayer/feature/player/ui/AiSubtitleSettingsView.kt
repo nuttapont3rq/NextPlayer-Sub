@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -96,6 +97,15 @@ fun AiSubtitleControls(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (status.startsWith("ดาวน์โหลดโมเดล")) {
+            val percent = remember(status) {
+                Regex("(\\d+)%").find(status)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            }
+            LinearProgressIndicator(
+                progress = { (percent ?: 0) / 100f },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
         Text("การแสดงผล", style = MaterialTheme.typography.titleSmall)

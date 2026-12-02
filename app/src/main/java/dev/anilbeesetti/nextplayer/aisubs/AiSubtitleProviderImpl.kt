@@ -8,12 +8,12 @@ import dev.anilbeesetti.nextplayer.aisubs.data.model.ModelDownloadManager
 import dev.anilbeesetti.nextplayer.aisubs.data.settings.ApiKeySettingsStore
 import dev.anilbeesetti.nextplayer.aisubs.data.translation.HybridGroqTranslator
 import dev.anilbeesetti.nextplayer.aisubs.data.translation.MlKitOfflineTranslator
+import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheRepository
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiCue
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiDisplaySettings
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiKeySettings
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleProvider
 import java.io.File
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -146,7 +146,7 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
         startJob?.cancel()
         pipeline?.resetForNewVideo()
         _cues.value = emptyList()
-        runCatching { srtFileFor(uri).delete() }
+        SrtCacheRepository.invalidate(appContext, uri)
         if (_enabled.value) startForCurrent() else _status.value = "ล้างแคชแล้ว (เปิดซับ AI เพื่อแปลใหม่)"
     }
 
@@ -299,14 +299,7 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
         }
     }
 
-    private fun srtFileFor(uri: Uri): File {
-        val dir = File(appContext.cacheDir, "ai_srt").apply { mkdirs() }
-        val hash = MessageDigest.getInstance("SHA-256")
-            .digest(uri.toString().toByteArray())
-            .joinToString("") { "%02x".format(it) }
-            .take(24)
-        return File(dir, "$hash.srt")
-    }
+    private fun srtFileFor(uri: Uri): File = SrtCacheRepository.fileFor(appContext, uri)
 
     private companion object {
         const val KEY_ENABLED = "enabled"

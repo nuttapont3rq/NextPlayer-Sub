@@ -14,10 +14,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -29,6 +31,8 @@ import androidx.compose.ui.unit.dp
  * API keys, model names and the custom translation prompt. Used both by the in-player AI panel
  * (inside a dialog) and by the main Settings screen, so both always show the same fields.
  */
+private const val SHOW_KEYS_TIMEOUT_MS = 10_000L
+
 @Composable
 fun AiSettingsForm(
     provider: AiSubtitleProvider,
@@ -61,6 +65,14 @@ fun AiSettingsForm(
     )
 
     val keyTransformation = if (showKeys) VisualTransformation.None else PasswordVisualTransformation()
+
+    // Plain-text keys are only revealed briefly so they are not left on screen.
+    LaunchedEffect(showKeys) {
+        if (showKeys) {
+            delay(SHOW_KEYS_TIMEOUT_MS)
+            showKeys = false
+        }
+    }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("สไตล์การแปล", style = MaterialTheme.typography.titleSmall)

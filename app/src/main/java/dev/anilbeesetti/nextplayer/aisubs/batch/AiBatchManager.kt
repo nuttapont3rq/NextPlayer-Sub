@@ -11,8 +11,8 @@ import dev.anilbeesetti.nextplayer.aisubs.data.settings.ApiKeySettingsStore
 import dev.anilbeesetti.nextplayer.aisubs.data.translation.HybridGroqTranslator
 import dev.anilbeesetti.nextplayer.aisubs.data.translation.MlKitOfflineTranslator
 import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheManager
+import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheRepository
 import java.io.File
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -288,12 +288,5 @@ class AiBatchManager private constructor(private val context: Context) {
     }.getOrDefault(0L)
 
     /** Same cache file the player's engine uses for this video. */
-    private fun cacheFileFor(uri: Uri): File {
-        val dir = File(context.cacheDir, "ai_srt").apply { mkdirs() }
-        val hash = MessageDigest.getInstance("SHA-256")
-            .digest(uri.toString().toByteArray())
-            .joinToString("") { "%02x".format(it) }
-            .take(24)
-        return File(dir, "$hash.srt")
-    }
+    private fun cacheFileFor(uri: Uri): File = SrtCacheRepository.fileFor(context, uri)
 }

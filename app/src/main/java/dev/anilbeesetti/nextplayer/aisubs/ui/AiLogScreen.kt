@@ -69,9 +69,17 @@ fun AiLogScreen(onNavigateUp: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 4.dp),
             )
-            LazyColumn(Modifier.fillMaxSize(), reverseLayout = true) {
-                items(lines.asReversed()) { l ->
-                    Text(l, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            if (lines.isEmpty()) {
+                Text(
+                    "ยังไม่มีบันทึก — เปิดซับ AI แล้วเล่นวิดีโอสักครู่ รายการจะขึ้นที่นี่",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 24.dp),
+                )
+            } else {
+                LazyColumn(Modifier.fillMaxSize(), reverseLayout = true) {
+                    items(lines) { line ->
+                        Text(line, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                    }
                 }
             }
         }
