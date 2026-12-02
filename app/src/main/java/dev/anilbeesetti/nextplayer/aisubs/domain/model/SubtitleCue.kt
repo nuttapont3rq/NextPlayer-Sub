@@ -39,7 +39,7 @@ object SrtCacheManager {
      */
     fun loadFromSrt(file: File): List<SubtitleCue> {
         if (!file.exists()) return emptyList()
-        val blocks = file.readText().replace("\r\n", "\n").split(Regex("\n\s*\n"))
+        val blocks = file.readText().replace("\r\n", "\n").split(Regex("\\n\\s*\\n"))
         val list = mutableListOf<SubtitleCue>()
         for (block in blocks) {
             val lines = block.lines().map { it.trim() }.dropLastWhile { it.isEmpty() }
