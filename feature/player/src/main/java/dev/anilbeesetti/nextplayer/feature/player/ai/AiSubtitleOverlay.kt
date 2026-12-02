@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,12 +40,25 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import kotlin.math.abs
 import kotlinx.coroutines.delay
 
-private const val SEEK_JUMP_THRESHOLD_MS = 1500L
-
 /** Statuses that mean "all good" – the status pill hides itself for these. */
+/** Index-friendly lookup: cues are kept sorted by start time, so this is O(log n) instead of O(n). */
+private fun List<AiCue>.cueAt(positionMs: Long): AiCue? {
+    var low = 0
+    var high = size - 1
+    while (low <= high) {
+        val mid = (low + high) ushr 1
+        val cue = this[mid]
+        when {
+            positionMs < cue.startMs -> high = mid - 1
+            positionMs > cue.endMs -> low = mid + 1
+            else -> return cue
+        }
+    }
+    return null
+}
+
 private val QUIET_STATUS_PREFIXES = listOf("ซับพร้อม", "พร้อมเล่น", "โหลดซับจากแคช", "ปิดอยู่", "พร้อม")
 
 /**
@@ -71,36 +85,45 @@ fun AiSubtitleOverlay(player: Player?, modifier: Modifier = Modifier) {
     val display by provider.display.collectAsState()
     var positionMs by remember { mutableLongStateOf(0L) }
 
-    // Runs on the main thread (Compose), so reading Player here is safe. The provider receives
-    // plain numbers and hands them to background coroutines through its own thread-safe mirror.
-    LaunchedEffect(player) {
-        var lastUri: Uri? = null
-        var lastPos = 0L
-        while (true) {
-            val p = player?.currentPosition ?: 0L
-            val uri = player?.currentMediaItem?.aiSourceUri()
-            if (uri != lastUri) {
-                lastUri = uri
-                provider.onPosition(p) // so a resumed video starts AI subtitles at the right place
-                provider.onMediaChanged(uri)
-            } else if (abs(p - lastPos) > SEEK_JUMP_THRESHOLD_MS) {
-                provider.onSeek(p)
+    // Media changes and seeks are event-driven, so nothing polls while the feature is off.
+    DisposableEffect(player, provider) {
+        if (player == null) return@DisposableEffect onDispose { }
+        val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                positionMs = player.currentPosition
+                provider.onPosition(positionMs)
+                provider.onMediaChanged(mediaItem?.aiSourceUri())
             }
-            lastPos = p
-            positionMs = p
-            provider.onPosition(p)
-            delay(100L)
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                positionMs = newPosition.positionMs
+                provider.onSeek(positionMs)
+            }
+        }
+        player.addListener(listener)
+        provider.onMediaChanged(player.currentMediaItem?.aiSourceUri())
+        onDispose {
+            player.removeListener(listener)
+            provider.onMediaChanged(null)
         }
     }
 
-    // Leaving the player: stop work for this video so enabling AI from Settings never processes a stale one.
-    DisposableEffect(Unit) {
-        onDispose { provider.onMediaChanged(null) }
+    // The engine only needs positions (for its look-ahead window) while it is running.
+    LaunchedEffect(player, enabled) {
+        if (!enabled || player == null) return@LaunchedEffect
+        while (true) {
+            positionMs = player.currentPosition
+            provider.onPosition(positionMs)
+            delay(66L)
+        }
     }
 
-    val shownAt = positionMs - display.delayMs
-    val cue = remember(cues, shownAt) {
-        cues.firstOrNull { shownAt in it.startMs..it.endMs }
+    val cue by remember(cues, display.delayMs) {
+        derivedStateOf { cues.cueAt(positionMs - display.delayMs) }
     }
     val weight = if (display.bold) FontWeight.Bold else FontWeight.Normal
     val background = if (display.outlineMode) Color.Transparent else Color.Black.copy(alpha = display.backgroundAlpha)

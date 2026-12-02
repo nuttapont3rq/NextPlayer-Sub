@@ -57,6 +57,15 @@ class AiBatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
 
+    /**
+     * Android 15+ enforces a daily time budget for `dataSync` foreground services and calls this
+     * instead of letting the app run forever. Stop the queue cleanly so no job is left half-written.
+     */
+    override fun onTimeout(startId: Int) {
+        AiBatchManager.get(this).stopForForegroundTimeout()
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()

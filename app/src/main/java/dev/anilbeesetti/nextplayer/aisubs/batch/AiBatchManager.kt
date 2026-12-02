@@ -58,6 +58,10 @@ data class BatchJob(
 class AiBatchManager private constructor(private val context: Context) {
 
     companion object {
+        /** Give up waiting for Wi-Fi after this long instead of holding a foreground service open. */
+        private const val WIFI_WAIT_LIMIT_MS = 15 * 60_000L
+        private const val WIFI_POLL_MS = 5_000L
+
         @Volatile
         private var instance: AiBatchManager? = null
 
@@ -133,6 +137,19 @@ class AiBatchManager private constructor(private val context: Context) {
         _jobs.update { list -> list.filterNot { it.id == id && it.status != BatchStatus.RUNNING } }
     }
 
+    /**
+     * Called when Android's foreground-service budget runs out (Android 15+ limits `dataSync` to a
+     * few hours per day). Stops the active job honestly instead of being killed mid-write.
+     */
+    fun stopForForegroundTimeout() {
+        currentRun?.let { (id, job) ->
+            job.cancel()
+            patch(id) { copy(status = BatchStatus.FAILED, detail = "ระบบหยุดงานเบื้องหลังเพราะครบเวลา กลับมาเริ่มใหม่ได้") }
+        }
+        worker?.cancel()
+        AiLog.e("batch queue stopped: foreground service timeout")
+    }
+
     fun clearFinished() {
         _jobs.update { list ->
             list.filter { it.status == BatchStatus.QUEUED || it.status == BatchStatus.RUNNING }
@@ -172,9 +189,15 @@ class AiBatchManager private constructor(private val context: Context) {
         val id = job.id
         patch(id) { copy(status = BatchStatus.RUNNING, detail = "เริ่มทำงาน...") }
         try {
+            var waitedForWifiMs = 0L
             while (prefs.wifiOnly && !isUnmetered()) {
+                if (waitedForWifiMs >= WIFI_WAIT_LIMIT_MS) {
+                    patch(id) { copy(status = BatchStatus.FAILED, detail = "รอ Wi-Fi นานเกินไป จึงหยุดงานนี้") }
+                    return@coroutineScope
+                }
                 patch(id) { copy(detail = "รอ Wi-Fi (ตั้งค่าให้ทำงานเฉพาะ Wi-Fi)") }
-                kotlinx.coroutines.delay(5_000L)
+                kotlinx.coroutines.delay(WIFI_POLL_MS)
+                waitedForWifiMs += WIFI_POLL_MS
             }
             if (!downloader.checkInstalled()) {
                 patch(id) { copy(detail = "กำลังดาวน์โหลดโมเดล (~228 MB)...") }

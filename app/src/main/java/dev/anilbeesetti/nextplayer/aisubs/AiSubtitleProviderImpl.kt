@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -77,6 +78,8 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
     private var pipeline: SenseVoicePipeline? = null
     private var startJob: Job? = null
     private var downloadJob: Job? = null
+    private var seekJob: Job? = null
+    private var detachJob: Job? = null
 
     override fun grantNetworkConsent() {
         if (_networkConsent.value) return
@@ -165,20 +168,45 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
     }
 
     override fun onMediaChanged(uri: Uri?) {
+        if (uri == null) {
+            // The player screen is being torn down (rotation, PiP switch, leaving the screen). Wait a
+            // moment: a quick recomposition re-registers the same video and the work in progress stays.
+            scheduleDetach()
+            return
+        }
+        detachJob?.cancel()
+        detachJob = null
+        if (uri == currentUri) return
         currentUri = uri
         startJob?.cancel()
         pipeline?.resetForNewVideo()
         _cues.value = emptyList()
-        if (uri == null) {
+        if (_enabled.value) startForCurrent()
+    }
+
+    private fun scheduleDetach() {
+        if (currentUri == null) return
+        detachJob?.cancel()
+        detachJob = scope.launch {
+            delay(DETACH_GRACE_MS)
+            currentUri = null
+            startJob?.cancel()
+            pipeline?.resetForNewVideo()
+            _cues.value = emptyList()
             if (_enabled.value) _status.value = "เปิดแล้ว จะเริ่มเมื่อเล่นวิดีโอ"
-        } else if (_enabled.value) {
-            startForCurrent()
         }
     }
 
     override fun onSeek(positionMs: Long) {
         posMs.set(positionMs)
-        if (_enabled.value) startForCurrent()
+        if (!_enabled.value) return
+        // Scrubbing fires many discontinuities; restart the look-ahead once it settles.
+        startJob?.cancel()
+        seekJob?.cancel()
+        seekJob = scope.launch {
+            delay(SEEK_DEBOUNCE_MS)
+            startForCurrent()
+        }
     }
 
     override fun onPosition(positionMs: Long) {
@@ -282,6 +310,8 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
 
     private companion object {
         const val KEY_ENABLED = "enabled"
+        const val DETACH_GRACE_MS = 1_500L
+        const val SEEK_DEBOUNCE_MS = 400L
         const val KEY_CONSENT = "cloud_consent_ok"
     }
 }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.*
 import java.io.File
 
 private const val MAX_TRANSLATE_BATCH = 4
+private const val SRT_EXPORT_INTERVAL_MS = 20_000L
 
 class SenseVoicePipeline(
     private val context: Context,
@@ -21,6 +22,7 @@ class SenseVoicePipeline(
     private val extractor = Mp4PcmLookAheadExtractor(context, maxLookAheadMs = 45_000L)
     private var recognizer: OfflineRecognizer? = null
     private var activeJob: Job? = null
+    private var lastSrtExportMs = 0L
 
     private val _cues = MutableStateFlow<List<SubtitleCue>>(emptyList())
     val cues: StateFlow<List<SubtitleCue>> = _cues.asStateFlow()
@@ -145,6 +147,7 @@ class SenseVoicePipeline(
                 translateChannel.close()
             }
             translateJob.join()
+            saveSrtCache(srtCacheFile, force = true)
             _statusText.value = "พร้อมเล่นซับครบ ${_cues.value.size} ประโยค"
         }
     }
@@ -173,10 +176,18 @@ class SenseVoicePipeline(
             if (history.size >= 3) history.removeFirst()
             history.addLast("${c.sourceText} -> ${translatedMap[c.id] ?: ""}")
         }
-        runCatching { SrtCacheManager.exportToSrt(_cues.value, srtCacheFile) }
+        // Rewriting the whole file after every 4 cues is O(n²) on long videos; checkpoint instead.
+        saveSrtCache(srtCacheFile, force = false)
         _statusText.value = if (translatedMap.size < batch.size)
             "แปลไม่ครบ ${translatedMap.size}/${batch.size} (HTTP ${translator.lastHttpCode})"
         else "ซับพร้อมแสดงผล (${_cues.value.size} ประโยค)"
+    }
+
+    private fun saveSrtCache(file: File, force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastSrtExportMs < SRT_EXPORT_INTERVAL_MS) return
+        lastSrtExportMs = now
+        runCatching { SrtCacheManager.exportToSrt(_cues.value, file) }
     }
 
     private fun upsertCue(cue: SubtitleCue) {
