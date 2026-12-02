@@ -22,6 +22,7 @@ class ApiKeySettingsStoreTest {
         customPrompt = "",
         contextPreset = "GENERAL_MEDIA",
         glossary = glossary,
+        extraPrompt = "",
     )
 
     @Test

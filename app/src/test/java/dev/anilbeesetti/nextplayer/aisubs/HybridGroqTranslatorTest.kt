@@ -43,6 +43,7 @@ class HybridGroqTranslatorTest {
         customPrompt = "",
         contextPreset = "GENERAL_MEDIA",
         glossary = "",
+        extraPrompt = "",
     )
 
     private fun completion(content: String) = MockResponse()
