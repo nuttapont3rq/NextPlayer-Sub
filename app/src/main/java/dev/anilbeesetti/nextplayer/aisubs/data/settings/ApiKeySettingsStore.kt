@@ -25,6 +25,9 @@ class ApiKeySettingsStore(context: Context) {
 
     fun getRawCustomPrompt(): String = prefs.getString("custom_prompt", null) ?: ""
 
+    /** Extra instructions appended to every preset (always-editable field in the UI). */
+    fun getExtraPrompt(): String = prefs.getString("extra_prompt", null) ?: ""
+
     fun getContextPreset(): String = prefs.getString("context_preset", null) ?: "GENERAL_MEDIA"
 
     fun getGlossaryText(): String = prefs.getString("glossary", null) ?: ""
@@ -43,10 +46,11 @@ class ApiKeySettingsStore(context: Context) {
                 if (i <= 0) null else line.substring(0, i).trim() to line.substring(i + 1).trim()
             }
             .filter { it.first.isNotEmpty() && it.second.isNotEmpty() }
+        val withExtra = getExtraPrompt().takeIf { it.isNotBlank() }?.let { base + "\n" + it } ?: base
         return if (pairs.isEmpty()) {
-            base
+            withExtra
         } else {
-            base + "\nGlossary - always translate these terms exactly as given:\n" +
+            withExtra + "\nGlossary - always translate these terms exactly as given:\n" +
                 pairs.joinToString("\n") { "${it.first} -> ${it.second}" }
         }
     }
@@ -75,7 +79,8 @@ class ApiKeySettingsStore(context: Context) {
         fallbackUrl: String,
         customPrompt: String,
         contextPreset: String,
-        glossary: String
+        glossary: String,
+        extraPrompt: String
     ) {
         prefs.edit()
             .putString("groq_keys", groqKeysRaw.trim())
@@ -83,6 +88,7 @@ class ApiKeySettingsStore(context: Context) {
             .putString("custom_prompt", customPrompt.trim())
             .putString("context_preset", contextPreset)
             .putString("glossary", glossary.trim())
+            .putString("extra_prompt", extraPrompt.trim())
             .putString("fallback_keys", fallbackKeysRaw.trim())
             .putString("fallback_model", fallbackModel.trim())
             .putString("fallback_url", fallbackUrl.trim())

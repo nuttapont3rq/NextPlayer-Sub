@@ -222,6 +222,7 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
         customPrompt = settingsStore.getRawCustomPrompt(),
         contextPreset = settingsStore.getContextPreset(),
         glossary = settingsStore.getGlossaryText(),
+        extraPrompt = settingsStore.getExtraPrompt(),
     )
 
     override suspend fun testConnection(): String =
@@ -238,6 +239,7 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
             customPrompt = settings.customPrompt,
             contextPreset = settings.contextPreset,
             glossary = settings.glossary,
+            extraPrompt = settings.extraPrompt,
         )
     }
 

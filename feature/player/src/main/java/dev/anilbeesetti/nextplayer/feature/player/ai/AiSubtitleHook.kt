@@ -23,6 +23,8 @@ data class AiKeySettings(
     val contextPreset: String = "GENERAL_MEDIA",
     /** One pair per line: `source=translation`. Forced into the translation prompt. */
     val glossary: String = "",
+    /** Always-on instructions added on top of the selected preset. */
+    val extraPrompt: String = "",
 )
 
 /** How the AI subtitle is drawn on screen. Changes apply immediately. */

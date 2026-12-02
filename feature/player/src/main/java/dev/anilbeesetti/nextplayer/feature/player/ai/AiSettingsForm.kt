@@ -48,6 +48,7 @@ fun AiSettingsForm(
     var prompt by remember { mutableStateOf(initial.customPrompt) }
     var preset by remember { mutableStateOf(initial.contextPreset) }
     var glossary by remember { mutableStateOf(initial.glossary) }
+    var extraPrompt by remember { mutableStateOf(initial.extraPrompt) }
     var showKeys by remember { mutableStateOf(false) }
     var saved by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
@@ -62,6 +63,7 @@ fun AiSettingsForm(
         customPrompt = prompt,
         contextPreset = preset,
         glossary = glossary,
+        extraPrompt = extraPrompt,
     )
 
     val keyTransformation = if (showKeys) VisualTransformation.None else PasswordVisualTransformation()
