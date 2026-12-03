@@ -155,7 +155,14 @@ dependencies {
 
     // AI subtitles (ported from SubXPlayerClone). sherpa-onnx AAR is downloaded into app/libs by CI
     // (or put it there manually): https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3
-    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
+    implementation(
+        fileTree(
+            mapOf(
+                "dir" to "libs",
+                "include" to listOf("*.aar"),
+            ),
+        ),
+    )
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
