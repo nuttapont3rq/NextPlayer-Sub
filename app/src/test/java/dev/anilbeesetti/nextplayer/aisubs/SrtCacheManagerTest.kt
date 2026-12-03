@@ -2,20 +2,31 @@ package dev.anilbeesetti.nextplayer.aisubs
 
 import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheManager
 import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
 
 class SrtCacheManagerTest {
 
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 
-    private fun cue(id: Int, start: Long, end: Long, source: String, translated: String? = null) =
-        SubtitleCue(id = id, startMs = start, endMs = end, sourceText = source, translatedText = translated)
+    private fun cue(
+        id: Int,
+        start: Long,
+        end: Long,
+        source: String,
+        translated: String? = null,
+    ) = SubtitleCue(
+        id = id,
+        startMs = start,
+        endMs = end,
+        sourceText = source,
+        translatedText = translated,
+    )
 
     @Test
     fun `export then load keeps timing and both text lines`() {
@@ -47,7 +58,10 @@ class SrtCacheManagerTest {
         SrtCacheManager.exportToSrt(cues, file)
         val restored = SrtCacheManager.loadFromSrt(file)
 
-        assertEquals(listOf("first", "second"), restored.map { it.sourceText })
+        assertEquals(
+            listOf("first", "second"),
+            restored.map { it.sourceText },
+        )
     }
 
     @Test
@@ -72,6 +86,10 @@ class SrtCacheManagerTest {
 
     @Test
     fun `load of a missing file returns an empty list`() {
-        assertTrue(SrtCacheManager.loadFromSrt(File(temporaryFolder.root, "absent.srt")).isEmpty())
+        assertTrue(
+            SrtCacheManager.loadFromSrt(
+                File(temporaryFolder.root, "absent.srt"),
+            ).isEmpty(),
+        )
     }
 }

@@ -11,8 +11,20 @@ import org.junit.Test
 class SrtSaverTest {
 
     private val cues = listOf(
-        SubtitleCue(1, 1_000L, 2_000L, "こんにちは", "สวัสดี"),
-        SubtitleCue(2, 3_000L, 4_000L, "まだ翻訳なし", null),
+        SubtitleCue(
+            1,
+            1_000L,
+            2_000L,
+            "こんにちは",
+            "สวัสดี",
+        ),
+        SubtitleCue(
+            2,
+            3_000L,
+            4_000L,
+            "まだ翻訳なし",
+            null,
+        ),
     )
 
     @Test
@@ -45,8 +57,20 @@ class SrtSaverTest {
     @Test
     fun `blank cues are skipped and numbering stays contiguous`() {
         val empty = listOf(
-            SubtitleCue(1, 0L, 1_000L, "   ", null),
-            SubtitleCue(2, 1_000L, 2_000L, "มีข้อความ", "มีคำแปล"),
+            SubtitleCue(
+                1,
+                0L,
+                1_000L,
+                "   ",
+                null,
+            ),
+            SubtitleCue(
+                2,
+                1_000L,
+                2_000L,
+                "มีข้อความ",
+                "มีคำแปล",
+            ),
         )
 
         val text = SrtSaver.build(empty, SrtFormat.DUAL)

@@ -48,8 +48,13 @@ class HybridGroqTranslatorTest {
 
     private fun completion(content: String) = MockResponse()
         .setResponseCode(200)
-        .setHeader("Content-Type", "application/json")
-        .setBody("""{"choices":[{"message":{"content":${content.jsonString()}}}]}""")
+        .setHeader(
+            "Content-Type",
+            "application/json",
+        )
+        .setBody(
+            """{"choices":[{"message":{"content":${content.jsonString()}}}]}""",
+        )
 
     private fun String.jsonString() = buildString {
         append('"')
@@ -70,12 +75,24 @@ class HybridGroqTranslatorTest {
         server.enqueue(completion("""{"7":"สวัสดี"}"""))
 
         val result = HybridGroqTranslator(store)
-            .translateBatchWithFallback(listOf(SubtitleCue(7, 0L, 1_000L, "こんにちは")))
+            .translateBatchWithFallback(
+                listOf(
+                    SubtitleCue(
+                        7,
+                        0L,
+                        1_000L,
+                        "こんにちは",
+                    ),
+                ),
+            )
 
         assertEquals("สวัสดี", result[7])
         val request = server.takeRequest()
         assertTrue(request.path!!.endsWith("/v1/chat/completions"))
-        assertEquals("Bearer fallback-key-123456", request.getHeader("Authorization"))
+        assertEquals(
+            "Bearer fallback-key-123456",
+            request.getHeader("Authorization"),
+        )
     }
 
     @Test
@@ -84,7 +101,16 @@ class HybridGroqTranslatorTest {
         server.enqueue(completion("""{"7":"I cannot translate this content"}"""))
 
         val translator = HybridGroqTranslator(store)
-        val result = translator.translateBatchWithFallback(listOf(SubtitleCue(7, 0L, 1_000L, "こんにちは")))
+        val result = translator.translateBatchWithFallback(
+            listOf(
+                SubtitleCue(
+                    7,
+                    0L,
+                    1_000L,
+                    "こんにちは",
+                ),
+            ),
+        )
 
         assertTrue(result.isEmpty())
         assertEquals(200, translator.lastHttpCode)
@@ -97,7 +123,16 @@ class HybridGroqTranslatorTest {
         server.enqueue(completion("""{"1":"ราตรีสวัสดิ์"}"""))
 
         val translator = HybridGroqTranslator(store)
-        val result = translator.translateBatchWithFallback(listOf(SubtitleCue(1, 0L, 1_000L, "おやすみ")))
+        val result = translator.translateBatchWithFallback(
+            listOf(
+                SubtitleCue(
+                    1,
+                    0L,
+                    1_000L,
+                    "おやすみ",
+                ),
+            ),
+        )
 
         assertEquals("ราตรีสวัสดิ์", result[1])
         assertEquals(2, server.requestCount)
@@ -110,7 +145,16 @@ class HybridGroqTranslatorTest {
 
         val offline = LocalOfflineTranslator { "แปลบนเครื่อง" }
         val hybrid = HybridGroqTranslator(store, offline)
-        val result = hybrid.translateBatchWithFallback(listOf(SubtitleCue(1, 0L, 1_000L, "こんにちは")))
+        val result = hybrid.translateBatchWithFallback(
+            listOf(
+                SubtitleCue(
+                    1,
+                    0L,
+                    1_000L,
+                    "こんにちは",
+                ),
+            ),
+        )
 
         assertEquals("แปลบนเครื่อง", result[1])
     }

@@ -13,7 +13,11 @@ class ApiKeySettingsStoreTest {
 
     private val store = ApiKeySettingsStore(RuntimeEnvironment.getApplication())
 
-    private fun save(groqKeys: String, fallbackKeys: String = "", glossary: String = "") = store.saveSettings(
+    private fun save(
+        groqKeys: String,
+        fallbackKeys: String = "",
+        glossary: String = "",
+    ) = store.saveSettings(
         groqKeysRaw = groqKeys,
         groqModel = "qwen/qwen3.8-27b",
         fallbackKeysRaw = fallbackKeys,
@@ -30,7 +34,12 @@ class ApiKeySettingsStoreTest {
         save(groqKeys = "gsk_aaaaaaaaaaaa,gsk_bbbbbbbbbbbb\n gsk_cccccccccccc;gsk_dddddddddddd")
 
         assertEquals(
-            listOf("gsk_aaaaaaaaaaaa", "gsk_bbbbbbbbbbbb", "gsk_cccccccccccc", "gsk_dddddddddddd"),
+            listOf(
+                "gsk_aaaaaaaaaaaa",
+                "gsk_bbbbbbbbbbbb",
+                "gsk_cccccccccccc",
+                "gsk_dddddddddddd",
+            ),
             store.getParsedGroqKeys(),
         )
     }
@@ -39,7 +48,13 @@ class ApiKeySettingsStoreTest {
     fun `duplicates and short fragments are dropped`() {
         save(groqKeys = "gsk_aaaaaaaaaaaa gsk_aaaaaaaaaaaa short gsk_bbbbbbbbbbbb")
 
-        assertEquals(listOf("gsk_aaaaaaaaaaaa", "gsk_bbbbbbbbbbbb"), store.getParsedGroqKeys())
+        assertEquals(
+            listOf(
+                "gsk_aaaaaaaaaaaa",
+                "gsk_bbbbbbbbbbbb",
+            ),
+            store.getParsedGroqKeys(),
+        )
     }
 
     @Test
@@ -52,7 +67,10 @@ class ApiKeySettingsStoreTest {
 
     @Test
     fun `glossary pairs are appended to the translation prompt`() {
-        save(groqKeys = "gsk_aaaaaaaaaaaa", glossary = "先輩=รุ่นพี่\nไม่ถูกต้อง\n後輩=รุ่นน้อง")
+        save(
+            groqKeys = "gsk_aaaaaaaaaaaa",
+            glossary = "先輩=รุ่นพี่\nไม่ถูกต้อง\n後輩=รุ่นน้อง",
+        )
 
         val prompt = store.getCustomPrompt()
 
