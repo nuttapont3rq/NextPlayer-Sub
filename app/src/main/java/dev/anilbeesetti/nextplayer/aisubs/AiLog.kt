@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 /** In-memory ring buffer (+ best-effort file) of AI subtitle events, shown in the log screen. */
 object AiLog {
     private const val MAX_LINES = 500
+
     // DateTimeFormatter is immutable/thread-safe, unlike SimpleDateFormat.
     private val fmt = DateTimeFormatter.ofPattern("HH:mm:ss")
     private val _lines = MutableStateFlow<List<String>>(emptyList())
@@ -21,7 +22,12 @@ object AiLog {
     var file: File? = null
 
     fun init(context: Context) {
-        if (file == null) file = File(context.filesDir, "ai_log.txt")
+        if (file == null) {
+            file = File(
+                context.filesDir,
+                "ai_log.txt",
+            )
+        }
     }
 
     fun log(level: String, msg: String) {
@@ -35,9 +41,15 @@ object AiLog {
         }
     }
 
-    fun i(msg: String) = log("I", msg)
+    fun i(msg: String) = log(
+        "I",
+        msg,
+    )
 
-    fun e(msg: String) = log("E", msg)
+    fun e(msg: String) = log(
+        "E",
+        msg,
+    )
 
     fun clear() {
         _lines.value = emptyList()

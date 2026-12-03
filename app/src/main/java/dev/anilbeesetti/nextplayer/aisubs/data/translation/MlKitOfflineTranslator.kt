@@ -6,8 +6,8 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
-import kotlinx.coroutines.tasks.await
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.tasks.await
 
 class MlKitOfflineTranslator : LocalOfflineTranslator {
     private val langIdentifier = LanguageIdentification.getClient()
@@ -21,7 +21,7 @@ class MlKitOfflineTranslator : LocalOfflineTranslator {
             TranslatorOptions.Builder()
                 .setSourceLanguage(srcLang)
                 .setTargetLanguage(TranslateLanguage.THAI)
-                .build()
+                .build(),
         )
     }
 
@@ -30,8 +30,11 @@ class MlKitOfflineTranslator : LocalOfflineTranslator {
         val srcLang = when {
             // "und" (undetermined) used to fall through to Chinese and produce nonsense.
             detected.startsWith("ja") -> TranslateLanguage.JAPANESE
+
             detected.startsWith("ko") -> TranslateLanguage.KOREAN
+
             detected.startsWith("zh") -> TranslateLanguage.CHINESE
+
             else -> return@runCatching null
         }
         val client = clientFor(srcLang)

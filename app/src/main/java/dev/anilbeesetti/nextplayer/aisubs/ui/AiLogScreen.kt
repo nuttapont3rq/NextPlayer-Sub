@@ -5,12 +5,12 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -48,7 +48,10 @@ fun AiLogScreen(onNavigateUp: () -> Unit) {
                 title = "บันทึกการทำงานซับ AI",
                 navigationIcon = {
                     FilledTonalIconButton(onClick = onNavigateUp) {
-                        Icon(NextIcons.ArrowBack, stringResource(R.string.navigate_up))
+                        Icon(
+                            NextIcons.ArrowBack,
+                            stringResource(R.string.navigate_up),
+                        )
                     }
                 },
             )
@@ -59,8 +62,17 @@ fun AiLogScreen(onNavigateUp: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("ai-log", AiLog.text()))
-                    Toast.makeText(context, "คัดลอกแล้ว", Toast.LENGTH_SHORT).show()
+                    cm.setPrimaryClip(
+                        ClipData.newPlainText(
+                            "ai-log",
+                            AiLog.text(),
+                        ),
+                    )
+                    Toast.makeText(
+                        context,
+                        "คัดลอกแล้ว",
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }) { Text("คัดลอก") }
                 OutlinedButton(onClick = { AiLog.clear() }) { Text("ล้าง") }
             }
@@ -76,9 +88,16 @@ fun AiLogScreen(onNavigateUp: () -> Unit) {
                     modifier = Modifier.padding(vertical = 24.dp),
                 )
             } else {
-                LazyColumn(Modifier.fillMaxSize(), reverseLayout = true) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    reverseLayout = true,
+                ) {
                     items(lines) { line ->
-                        Text(line, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        Text(
+                            line,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                        )
                     }
                 }
             }

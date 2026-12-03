@@ -2,17 +2,21 @@ package dev.anilbeesetti.nextplayer.aisubs.data.translation
 
 import dev.anilbeesetti.nextplayer.aisubs.data.settings.ApiKeySettingsStore
 import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 fun interface LocalOfflineTranslator {
     suspend fun translateLine(sourceText: String): String?
@@ -20,13 +24,19 @@ fun interface LocalOfflineTranslator {
 
 class HybridGroqTranslator(
     private val settingsStore: ApiKeySettingsStore,
-    private val offlineTranslator: LocalOfflineTranslator? = null
+    private val offlineTranslator: LocalOfflineTranslator? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val mediaType = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(
+            5,
+            TimeUnit.SECONDS,
+        )
+        .readTimeout(
+            12,
+            TimeUnit.SECONDS,
+        )
         .build()
 
     /** Last HTTP status from a translation API call (-1 = network/parse error). For diagnostics. */
@@ -43,13 +53,19 @@ class HybridGroqTranslator(
     }
 
     private val refusalMarkers = listOf(
-        "cannot fulfill", "cannot translate", "i cannot", "as an ai",
-        "inappropriate", "explicit content", "ขออภัย", "ไม่สามารถแปล"
+        "cannot fulfill",
+        "cannot translate",
+        "i cannot",
+        "as an ai",
+        "inappropriate",
+        "explicit content",
+        "ขออภัย",
+        "ไม่สามารถแปล",
     )
 
     suspend fun translateBatchWithFallback(
         batch: List<SubtitleCue>,
-        previousContextLines: List<String> = emptyList()
+        previousContextLines: List<String> = emptyList(),
     ): Map<Int, String> = withContext(Dispatchers.IO) {
         if (batch.isEmpty()) return@withContext emptyMap()
         val result = mutableMapOf<Int, String>()
@@ -62,9 +78,12 @@ class HybridGroqTranslator(
                 counter = groqRoundRobin,
                 url = "https://api.groq.com/openai/v1/chat/completions",
                 model = settingsStore.getGroqModel(),
-                disableGroqReasoning = settingsStore.getGroqModel().contains("qwen", ignoreCase = true),
+                disableGroqReasoning = settingsStore.getGroqModel().contains(
+                    "qwen",
+                    ignoreCase = true,
+                ),
                 cues = batch,
-                contextLines = previousContextLines
+                contextLines = previousContextLines,
             )
             result.putAll(groqOut)
         }
@@ -82,7 +101,7 @@ class HybridGroqTranslator(
                 model = fb.modelId,
                 disableGroqReasoning = false,
                 cues = missingAfterGroq,
-                contextLines = previousContextLines
+                contextLines = previousContextLines,
             )
             result.putAll(fbOut)
         }
@@ -99,9 +118,19 @@ class HybridGroqTranslator(
         result
     }
 
-    /** Sends one tiny request to Groq and (if configured) the fallback; returns a human-readable report. */
+    /**
+     * Sends one tiny request to Groq and (if configured) the fallback; returns a human-readable
+     * report.
+     */
     suspend fun testConnection(): String = withContext(Dispatchers.IO) {
-        val sample = listOf(SubtitleCue(0, 0L, 1000L, "こんにちは"))
+        val sample = listOf(
+            SubtitleCue(
+                0,
+                0L,
+                1000L,
+                "こんにちは",
+            ),
+        )
         val lines = mutableListOf<String>()
         val groqKeys = settingsStore.getParsedGroqKeys()
         if (groqKeys.isEmpty()) {
@@ -109,17 +138,35 @@ class HybridGroqTranslator(
         } else {
             val model = settingsStore.getGroqModel()
             val (code, out) = executeSingleRequest(
-                "https://api.groq.com/openai/v1/chat/completions", groqKeys.first(), model,
-                model.contains("qwen", ignoreCase = true), sample, emptyList(),
+                "https://api.groq.com/openai/v1/chat/completions",
+                groqKeys.first(),
+                model,
+                model.contains(
+                    "qwen",
+                    ignoreCase = true,
+                ),
+                sample,
+                emptyList(),
             )
-            lines += "Groq ($model): " + if (out.isNotEmpty()) "OK → ${out.values.first()}" else "ล้มเหลว HTTP $code"
+            lines +=
+                "Groq ($model): " +
+                if (out.isNotEmpty()) "OK → ${out.values.first()}" else "ล้มเหลว HTTP $code"
         }
         val fb = settingsStore.getFallbackConfig()
         if (fb.apiKeys.isEmpty() || fb.modelId.isBlank()) {
             lines += "Fallback: ยังไม่ได้ตั้งค่า"
         } else {
-            val (code, out) = executeSingleRequest(fb.endpointUrl, fb.apiKeys.first(), fb.modelId, false, sample, emptyList())
-            lines += "Fallback (${fb.modelId}): " + if (out.isNotEmpty()) "OK → ${out.values.first()}" else "ล้มเหลว HTTP $code"
+            val (code, out) = executeSingleRequest(
+                fb.endpointUrl,
+                fb.apiKeys.first(),
+                fb.modelId,
+                false,
+                sample,
+                emptyList(),
+            )
+            lines +=
+                "Fallback (${fb.modelId}): " +
+                if (out.isNotEmpty()) "OK → ${out.values.first()}" else "ล้มเหลว HTTP $code"
         }
         lines.joinToString("\n")
     }
@@ -131,7 +178,7 @@ class HybridGroqTranslator(
         model: String,
         disableGroqReasoning: Boolean,
         cues: List<SubtitleCue>,
-        contextLines: List<String>
+        contextLines: List<String>,
     ): Map<Int, String> {
         val now = System.currentTimeMillis()
         // Drop stale cooldowns so the map cannot grow forever when keys are replaced.
@@ -144,7 +191,14 @@ class HybridGroqTranslator(
             val cooldownUntil = keyCooldownUntilMs[key] ?: 0L
             if (now < cooldownUntil && total > 1) continue
 
-            val (httpCode, parsedMap) = executeWithRetry(url, key, model, disableGroqReasoning, cues, contextLines)
+            val (httpCode, parsedMap) = executeWithRetry(
+                url,
+                key,
+                model,
+                disableGroqReasoning,
+                cues,
+                contextLines,
+            )
             lastHttpCode = httpCode
             if (httpCode == 429) {
                 // พักคีย์ที่ติด Rate Limit 60 วินาที แล้ววนไปลองคีย์ตัวถัดไปทันที
@@ -166,16 +220,30 @@ class HybridGroqTranslator(
         model: String,
         disableGroqReasoning: Boolean,
         cues: List<SubtitleCue>,
-        contextLines: List<String>
+        contextLines: List<String>,
     ): Pair<Int, Map<Int, String>> {
         var backoffMs = RETRY_BASE_DELAY_MS
-        var result = executeSingleRequest(url, key, model, disableGroqReasoning, cues, contextLines)
+        var result = executeSingleRequest(
+            url,
+            key,
+            model,
+            disableGroqReasoning,
+            cues,
+            contextLines,
+        )
         repeat(MAX_RETRIES) {
             val transient = result.first == -1 || result.first >= 500
             if (!transient || result.second.isNotEmpty()) return result
             delay(backoffMs)
             backoffMs *= 2
-            result = executeSingleRequest(url, key, model, disableGroqReasoning, cues, contextLines)
+            result = executeSingleRequest(
+                url,
+                key,
+                model,
+                disableGroqReasoning,
+                cues,
+                contextLines,
+            )
         }
         return result
     }
@@ -186,52 +254,131 @@ class HybridGroqTranslator(
         model: String,
         disableGroqReasoning: Boolean,
         cues: List<SubtitleCue>,
-        contextLines: List<String>
+        contextLines: List<String>,
     ): Pair<Int, Map<Int, String>> = runCatching {
-        val inputObj = buildJsonObject { cues.forEach { put(it.id.toString(), it.sourceText) } }.toString()
-        val ctx = if (contextLines.isNotEmpty()) "Context:\n" + contextLines.takeLast(3).joinToString("\n") + "\n\n" else ""
-        // The user's custom prompt only sets style/tone; the JSON contract is always appended so parsing keeps working.
-        val prompt = settingsStore.getCustomPrompt() +
-            "\nReturn valid JSON with identical keys only (same keys as the input object, values are the Thai translations).\n\n" +
-            ctx + inputObj
+        val inputObj = buildJsonObject {
+            cues.forEach {
+                put(
+                    it.id.toString(),
+                    it.sourceText,
+                )
+            }
+        }.toString()
+        val ctx = if (contextLines.isNotEmpty()) {
+            "Context:\n" +
+                contextLines.takeLast(3).joinToString("\n") +
+                "\n\n"
+        } else {
+            ""
+        }
+        // The custom prompt only sets style/tone; the JSON contract is always appended so parsing
+        // keeps working.
+        val jsonContract =
+            "\nReturn valid JSON with identical keys only " +
+                "(same keys as the input object, values are the Thai translations).\n\n"
+        val prompt = settingsStore.getCustomPrompt() + jsonContract + ctx + inputObj
 
         val bodyJson = buildJsonObject {
-            put("model", model)
-            if (disableGroqReasoning) put("reasoning_effort", "none")
-            put("temperature", 0.4)
-            put("top_p", 0.8)
-            put("max_completion_tokens", 1024)
-            putJsonObject("response_format") { put("type", "json_object") }
-            put("messages", buildJsonArray {
-                add(buildJsonObject { put("role", "user"); put("content", prompt) })
-            })
+            put(
+                "model",
+                model,
+            )
+            if (disableGroqReasoning) {
+                put(
+                    "reasoning_effort",
+                    "none",
+                )
+            }
+            put(
+                "temperature",
+                0.4,
+            )
+            put(
+                "top_p",
+                0.8,
+            )
+            put(
+                "max_completion_tokens",
+                1024,
+            )
+            putJsonObject("response_format") {
+                put(
+                    "type",
+                    "json_object",
+                )
+            }
+            put(
+                "messages",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put(
+                                "role",
+                                "user",
+                            )
+                            put(
+                                "content",
+                                prompt,
+                            )
+                        },
+                    )
+                },
+            )
         }.toString()
 
         val req = Request.Builder()
             .url(url)
-            .addHeader("Authorization", "Bearer $key")
+            .addHeader(
+                "Authorization",
+                "Bearer $key",
+            )
             .post(bodyJson.toRequestBody(mediaType))
             .build()
 
         client.newCall(req).execute().use { resp ->
             val code = resp.code
-            if (!resp.isSuccessful) return Pair(code, emptyMap())
-            val raw = resp.body?.string() ?: return Pair(code, emptyMap())
+            if (!resp.isSuccessful) {
+                return Pair(
+                    code,
+                    emptyMap(),
+                )
+            }
+            val raw = resp.body?.string() ?: return Pair(
+                code,
+                emptyMap(),
+            )
             val content = json.parseToJsonElement(raw).jsonObject["choices"]
                 ?.jsonArray?.firstOrNull()?.jsonObject?.get("message")
-                ?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull ?: return Pair(code, emptyMap())
+                ?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
+                ?: return Pair(
+                    code,
+                    emptyMap(),
+                )
 
-            val cleaned = content.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val cleaned = content.trim().removePrefix(
+                "```json",
+            ).removePrefix("```").removeSuffix("```").trim()
             val parsed = json.parseToJsonElement(cleaned).jsonObject
             val valid = buildMap {
                 for (c in cues) {
                     val v = parsed[c.id.toString()]?.jsonPrimitive?.contentOrNull?.trim()
                     if (!v.isNullOrBlank() && refusalMarkers.none { v.lowercase().contains(it) }) {
-                        put(c.id, v)
+                        put(
+                            c.id,
+                            v,
+                        )
                     }
                 }
             }
-            Pair(code, valid)
+            Pair(
+                code,
+                valid,
+            )
         }
-    }.getOrDefault(Pair(-1, emptyMap()))
+    }.getOrDefault(
+        Pair(
+            -1,
+            emptyMap(),
+        ),
+    )
 }

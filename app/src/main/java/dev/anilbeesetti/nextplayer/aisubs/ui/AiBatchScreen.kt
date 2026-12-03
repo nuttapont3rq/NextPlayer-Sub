@@ -70,7 +70,9 @@ fun AiBatchScreen(onNavigateUp: () -> Unit) {
     var wifiOnly by remember { mutableStateOf(prefs.wifiOnly) }
 
     var treeUri by remember { mutableStateOf(prefs.customTreeUri) }
-    val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    val treePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
         if (uri != null) {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
@@ -83,20 +85,29 @@ fun AiBatchScreen(onNavigateUp: () -> Unit) {
         }
     }
 
-    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val notifLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {}
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
         ) {
             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
         uris.forEach { uri ->
             runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
             }
             manager.enqueue(uri)
         }
@@ -125,30 +136,58 @@ fun AiBatchScreen(onNavigateUp: () -> Unit) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { picker.launch(arrayOf("video/*")) }) { Text("เพิ่มวิดีโอ") }
-                    OutlinedButton(onClick = { manager.clearFinished() }) { Text("ล้างที่เสร็จแล้ว") }
+                    OutlinedButton(onClick = { manager.clearFinished() }) {
+                        Text("ล้างที่เสร็จแล้ว")
+                    }
                 }
             }
             item {
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("รูปแบบไฟล์ SRT", style = MaterialTheme.typography.titleSmall)
+                    Column(
+                        Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            "รูปแบบไฟล์ SRT",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
                         SrtFormat.entries.forEach { f ->
-                            ChoiceRow(f.label, format == f) { format = f; prefs.format = f }
+                            ChoiceRow(
+                                f.label,
+                                format == f,
+                            ) {
+                                format = f
+                                prefs.format = f
+                            }
                         }
-                        Text("ที่บันทึก", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "ที่บันทึก",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
                         SaveMode.entries.forEach { m ->
-                            ChoiceRow(m.label, mode == m) { mode = m; prefs.saveMode = m }
+                            ChoiceRow(
+                                m.label,
+                                mode == m,
+                            ) {
+                                mode = m
+                                prefs.saveMode = m
+                            }
                         }
                         if (mode == SaveMode.CUSTOM_FOLDER) {
                             Text(
-                                treeUri?.let { Uri.decode(it).substringAfterLast("tree/") } ?: "ยังไม่ได้เลือกโฟลเดอร์",
+                                treeUri?.let {
+                                    Uri.decode(it).substringAfterLast("tree/")
+                                } ?: "ยังไม่ได้เลือกโฟลเดอร์",
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            OutlinedButton(onClick = { treePicker.launch(null) }) { Text("เลือกโฟลเดอร์เก็บ .srt") }
+                            OutlinedButton(onClick = { treePicker.launch(null) }) {
+                                Text("เลือกโฟลเดอร์เก็บ .srt")
+                            }
                         }
                         if (mode == SaveMode.BESIDE_VIDEO) {
                             Text(
-                                "Android 11 ขึ้นไปมักไม่อนุญาตให้เขียนข้างไฟล์วิดีโอ — ถ้าเขียนไม่ได้ ระบบจะเซฟที่ Download/NextSub",
+                                "Android 11 ขึ้นไปมักไม่อนุญาตให้เขียนข้างไฟล์วิดีโอ — " +
+                                    "ถ้าเขียนไม่ได้ ระบบจะเซฟที่ Download/NextSub",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -157,24 +196,54 @@ fun AiBatchScreen(onNavigateUp: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("บันทึก SRT อัตโนมัติเมื่อแปลเสร็จ", Modifier.weight(1f))
-                            Switch(checked = autoSave, onCheckedChange = { autoSave = it; prefs.autoSave = it })
+                            Text(
+                                "บันทึก SRT อัตโนมัติเมื่อแปลเสร็จ",
+                                Modifier.weight(1f),
+                            )
+                            Switch(
+                                checked = autoSave,
+                                onCheckedChange = {
+                                    autoSave = it
+                                    prefs.autoSave = it
+                                },
+                            )
                         }
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text("ทำงานเฉพาะตอนใช้ Wi-Fi", Modifier.weight(1f))
-                            Switch(checked = wifiOnly, onCheckedChange = { wifiOnly = it; prefs.wifiOnly = it })
+                            Text(
+                                "ทำงานเฉพาะตอนใช้ Wi-Fi",
+                                Modifier.weight(1f),
+                            )
+                            Switch(
+                                checked = wifiOnly,
+                                onCheckedChange = {
+                                    wifiOnly = it
+                                    prefs.wifiOnly = it
+                                },
+                            )
                         }
                     }
                 }
             }
             if (jobs.isEmpty()) {
-                item { Text("ยังไม่มีงานในคิว กด \"เพิ่มวิดีโอ\" หรือกดแปลล่วงหน้าจากปุ่มซับ AI ในตัวเล่น") }
+                item {
+                    Text(
+                        "ยังไม่มีงานในคิว กด \"เพิ่มวิดีโอ\" หรือกดแปลล่วงหน้าจากปุ่มซับ AI ในตัวเล่น",
+                    )
+                }
             }
-            items(jobs, key = { it.id }) { job -> JobCard(job, manager) }
+            items(
+                jobs,
+                key = { it.id },
+            ) { job ->
+                JobCard(
+                    job,
+                    manager,
+                )
+            }
         }
     }
 }
@@ -185,20 +254,39 @@ private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 
 @Composable
 private fun JobCard(job: BatchJob, manager: AiBatchManager) {
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(job.name, style = MaterialTheme.typography.titleSmall, maxLines = 2)
-            Text(statusLabel(job.status), style = MaterialTheme.typography.labelMedium)
+        Column(
+            Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                job.name,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+            )
+            Text(
+                statusLabel(job.status),
+                style = MaterialTheme.typography.labelMedium,
+            )
             if (job.status == BatchStatus.RUNNING) {
                 if (job.durationMs > 0) {
-                    LinearProgressIndicator(progress = { job.progress }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        progress = { job.progress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -210,17 +298,29 @@ private fun JobCard(job: BatchJob, manager: AiBatchManager) {
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            if (job.detail.isNotBlank()) Text(job.detail, style = MaterialTheme.typography.bodySmall)
-            job.savedTo?.let { Text("บันทึกที่: $it", style = MaterialTheme.typography.bodySmall) }
+            if (job.detail.isNotBlank()) {
+                Text(
+                    job.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            job.savedTo?.let {
+                Text(
+                    "บันทึกที่: $it",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (job.status) {
                     BatchStatus.QUEUED, BatchStatus.RUNNING ->
                         OutlinedButton(onClick = { manager.cancel(job.id) }) { Text("ยกเลิก") }
+
                     BatchStatus.DONE -> {
                         OutlinedButton(onClick = { manager.saveNow(job.id) }) { Text("บันทึก SRT") }
                         TextButton(onClick = { manager.retry(job.id) }) { Text("แปลใหม่") }
                         TextButton(onClick = { manager.remove(job.id) }) { Text("ลบ") }
                     }
+
                     BatchStatus.FAILED, BatchStatus.CANCELED -> {
                         OutlinedButton(onClick = { manager.retry(job.id) }) { Text("ลองใหม่") }
                         TextButton(onClick = { manager.remove(job.id) }) { Text("ลบ") }
@@ -238,4 +338,3 @@ private fun statusLabel(s: BatchStatus) = when (s) {
     BatchStatus.FAILED -> "ล้มเหลว"
     BatchStatus.CANCELED -> "ยกเลิก"
 }
-

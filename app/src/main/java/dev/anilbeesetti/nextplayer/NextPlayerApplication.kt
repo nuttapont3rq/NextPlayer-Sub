@@ -8,10 +8,10 @@ import dev.anilbeesetti.nextplayer.aisubs.AiSubtitleProviderImpl
 import dev.anilbeesetti.nextplayer.aisubs.batch.AiBatchManager
 import dev.anilbeesetti.nextplayer.core.common.AiBatchBridge
 import dev.anilbeesetti.nextplayer.core.common.Logger
-import dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook
 import dev.anilbeesetti.nextplayer.core.common.di.DiQualifiers
 import dev.anilbeesetti.nextplayer.core.data.repository.NetworkConnectionRepository
 import dev.anilbeesetti.nextplayer.core.media.network.keys.SshKeyStore
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -48,7 +48,12 @@ class NextPlayerApplication :
         // Library multi-select -> background AI queue (feature:videopicker only knows the bridge).
         AiBatchBridge.enqueue = { items ->
             val manager = AiBatchManager.get(this)
-            items.forEach { (uri, name) -> manager.enqueue(uri, name) }
+            items.forEach { (uri, name) ->
+                manager.enqueue(
+                    uri,
+                    name,
+                )
+            }
         }
         applicationScope.launch {
             runCatching {

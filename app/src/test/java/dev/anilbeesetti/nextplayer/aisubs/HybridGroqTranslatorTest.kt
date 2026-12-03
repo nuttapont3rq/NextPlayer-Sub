@@ -86,9 +86,14 @@ class HybridGroqTranslatorTest {
                 ),
             )
 
-        assertEquals("สวัสดี", result[7])
+        assertEquals(
+            "สวัสดี",
+            result[7],
+        )
         val request = server.takeRequest()
-        assertTrue(request.path!!.endsWith("/v1/chat/completions"))
+        assertTrue(
+            request.path!!.endsWith("/v1/chat/completions"),
+        )
         assertEquals(
             "Bearer fallback-key-123456",
             request.getHeader("Authorization"),
@@ -113,7 +118,10 @@ class HybridGroqTranslatorTest {
         )
 
         assertTrue(result.isEmpty())
-        assertEquals(200, translator.lastHttpCode)
+        assertEquals(
+            200,
+            translator.lastHttpCode,
+        )
     }
 
     @Test
@@ -134,8 +142,14 @@ class HybridGroqTranslatorTest {
             ),
         )
 
-        assertEquals("ราตรีสวัสดิ์", result[1])
-        assertEquals(2, server.requestCount)
+        assertEquals(
+            "ราตรีสวัสดิ์",
+            result[1],
+        )
+        assertEquals(
+            2,
+            server.requestCount,
+        )
     }
 
     @Test
@@ -143,8 +157,13 @@ class HybridGroqTranslatorTest {
         configureFallback()
         server.enqueue(completion("""{"1":"ไม่สามารถแปลได้"}"""))
 
-        val offline = LocalOfflineTranslator { "แปลบนเครื่อง" }
-        val hybrid = HybridGroqTranslator(store, offline)
+        val offline = LocalOfflineTranslator {
+            "แปลบนเครื่อง"
+        }
+        val hybrid = HybridGroqTranslator(
+            store,
+            offline,
+        )
         val result = hybrid.translateBatchWithFallback(
             listOf(
                 SubtitleCue(
@@ -156,6 +175,9 @@ class HybridGroqTranslatorTest {
             ),
         )
 
-        assertEquals("แปลบนเครื่อง", result[1])
+        assertEquals(
+            "แปลบนเครื่อง",
+            result[1],
+        )
     }
 }

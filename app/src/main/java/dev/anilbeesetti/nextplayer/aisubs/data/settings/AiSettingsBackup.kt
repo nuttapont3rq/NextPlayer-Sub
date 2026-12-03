@@ -24,31 +24,74 @@ object AiSettingsBackup {
     private const val FILE_AI_UI = "ai_subs_ui"
     private const val FILE_AI_BATCH = "ai_batch"
 
-    private val keyNames = setOf("groq_keys", "fallback_keys")
-    private val files = listOf(FILE_AI_SETTINGS, FILE_AI_UI, FILE_AI_BATCH)
+    private val keyNames = setOf(
+        "groq_keys",
+        "fallback_keys",
+    )
+    private val files = listOf(
+        FILE_AI_SETTINGS,
+        FILE_AI_UI,
+        FILE_AI_BATCH,
+    )
 
-    private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        prettyPrint = true
+    }
 
     fun export(context: Context, includeKeys: Boolean): String {
         val sections = files.associateWith { name ->
-            val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+            val prefs = context.getSharedPreferences(
+                name,
+                Context.MODE_PRIVATE,
+            )
             buildJsonObject {
                 prefs.all.forEach { (key, value) ->
                     if (!includeKeys && key in keyNames) return@forEach
                     when (value) {
-                        is Boolean -> put(key, value)
-                        is Int -> put(key, value)
-                        is Long -> put(key, value)
-                        is Float -> put(key, value)
-                        is String -> put(key, value)
+                        is Boolean -> put(
+                            key,
+                            value,
+                        )
+
+                        is Int -> put(
+                            key,
+                            value,
+                        )
+
+                        is Long -> put(
+                            key,
+                            value,
+                        )
+
+                        is Float -> put(
+                            key,
+                            value,
+                        )
+
+                        is String -> put(
+                            key,
+                            value,
+                        )
                     }
                 }
             }
         }
         return buildJsonObject {
-            put("version", VERSION)
-            put("includeKeys", includeKeys)
-            sections.forEach { (name, body) -> put(name, body) }
+            put(
+                "version",
+                VERSION,
+            )
+            put(
+                "includeKeys",
+                includeKeys,
+            )
+            sections.forEach { (name, body) ->
+                put(
+                    name,
+                    body,
+                )
+            }
         }.toString()
     }
 
@@ -61,19 +104,42 @@ object AiSettingsBackup {
         var restored = 0
         files.forEach { name ->
             val body = root[name] as? JsonObject ?: return@forEach
-            val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
+            val editor = context.getSharedPreferences(
+                name,
+                Context.MODE_PRIVATE,
+            ).edit()
             body.forEach { (key, element) ->
                 val primitive = element as? JsonPrimitive ?: return@forEach
                 when {
                     primitive.booleanOrNull != null && (primitive.isString.not()) ->
-                        editor.putBoolean(key, primitive.booleanOrNull!!)
+                        editor.putBoolean(
+                            key,
+                            primitive.booleanOrNull!!,
+                        )
+
                     primitive.intOrNull != null && !primitive.isString ->
-                        editor.putInt(key, primitive.intOrNull!!)
+                        editor.putInt(
+                            key,
+                            primitive.intOrNull!!,
+                        )
+
                     primitive.longOrNull != null && !primitive.isString ->
-                        editor.putLong(key, primitive.longOrNull!!)
+                        editor.putLong(
+                            key,
+                            primitive.longOrNull!!,
+                        )
+
                     primitive.floatOrNull != null && !primitive.isString ->
-                        editor.putFloat(key, primitive.floatOrNull!!)
-                    else -> editor.putString(key, primitive.content)
+                        editor.putFloat(
+                            key,
+                            primitive.floatOrNull!!,
+                        )
+
+                    else ->
+                        editor.putString(
+                            key,
+                            primitive.content,
+                        )
                 }
                 restored++
             }

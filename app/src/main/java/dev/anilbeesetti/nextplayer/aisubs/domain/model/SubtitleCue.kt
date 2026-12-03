@@ -8,14 +8,14 @@ data class SubtitleCue(
     val startMs: Long,
     val endMs: Long,
     val sourceText: String,
-    val translatedText: String? = null
+    val translatedText: String? = null,
 )
 
 enum class SubtitleDisplayMode(val label: String) {
     DUAL("2 ภาษา (ไทย+CJK)"),
     THAI_ONLY("ไทยล้วน"),
     SOURCE_ONLY("ต้นฉบับ CJK"),
-    OFF("ปิดซับ")
+    OFF("ปิดซับ"),
 }
 
 object SrtCacheManager {
@@ -39,7 +39,10 @@ object SrtCacheManager {
      */
     fun loadFromSrt(file: File): List<SubtitleCue> {
         if (!file.exists()) return emptyList()
-        val blocks = file.readText().replace("\r\n", "\n").split(Regex("\\n\\s*\\n"))
+        val blocks = file.readText().replace(
+            "\r\n",
+            "\n",
+        ).split(Regex("\\n\\s*\\n"))
         val list = mutableListOf<SubtitleCue>()
         for (block in blocks) {
             val lines = block.lines().map { it.trim() }.dropLastWhile { it.isEmpty() }
@@ -53,7 +56,15 @@ object SrtCacheManager {
             if (text.isEmpty() || end <= start) continue
             val translated = text.first()
             val source = if (text.size > 1) text.drop(1).joinToString("\n") else translated
-            list.add(SubtitleCue(start.toInt(), start, end, source, translated))
+            list.add(
+                SubtitleCue(
+                    start.toInt(),
+                    start,
+                    end,
+                    source,
+                    translated,
+                ),
+            )
         }
         return list
     }
@@ -63,12 +74,23 @@ object SrtCacheManager {
         val m = (ms % 3_600_000) / 60_000
         val s = (ms % 60_000) / 1_000
         val milli = ms % 1_000
-        return String.format(Locale.US, "%02d:%02d:%02d,%03d", h, m, s, milli)
+        return String.format(
+            Locale.US,
+            "%02d:%02d:%02d,%03d",
+            h,
+            m,
+            s,
+            milli,
+        )
     }
 
     private fun parseTime(raw: String): Long = runCatching {
-        val clean = raw.replace(',', ':')
+        val clean = raw.replace(
+            ',',
+            ':',
+        )
         val p = clean.split(':')
-        p[0].toLong() * 3_600_000L + p[1].toLong() * 60_000L + p[2].toLong() * 1_000L + p[3].toLong()
+        p[0].toLong() * 3_600_000L + p[1].toLong() * 60_000L + p[2].toLong() * 1_000L +
+            p[3].toLong()
     }.getOrDefault(0L)
 }

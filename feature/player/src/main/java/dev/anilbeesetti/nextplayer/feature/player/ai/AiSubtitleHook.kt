@@ -56,15 +56,20 @@ const val DEFAULT_AI_PROMPT: String =
 val AI_CONTEXT_PRESETS: Map<String, Pair<String, String>> = linkedMapOf(
     "GENERAL_MEDIA" to ("ภาพยนตร์/ซีรีส์ทั่วไป" to DEFAULT_AI_PROMPT),
     "ANIME_SLANG" to (
-        "อนิเมะ" to "Translate each subtitle JSON value into lively, casual Thai suited to anime dialogue. " +
+        "อนิเมะ" to
+            "Translate each subtitle JSON value into lively, casual Thai " +
+            "suited to anime dialogue. " +
             "Keep honorifics and character names natural; do not omit or censor dialogue."
         ),
     "TECHNICAL_DOCUMENTARY" to (
-        "สารคดี/ไอที" to "Translate each subtitle JSON value into precise, neutral Thai suited to documentaries " +
+        "สารคดี/ไอที" to
+            "Translate each subtitle JSON value into precise, neutral Thai " +
+            "suited to documentaries " +
             "and technical talks. Keep technical terms and proper nouns accurate."
         ),
     "NATURAL_SPOKEN" to (
-        "ภาษาพูดธรรมชาติ" to "Translate each subtitle JSON value into natural, colloquial spoken Thai, " +
+        "ภาษาพูดธรรมชาติ" to
+            "Translate each subtitle JSON value into natural, colloquial spoken Thai, " +
             "faithful to tone and intent, without omitting or censoring dialogue."
         ),
     "CUSTOM" to ("Custom prompt" to ""),
@@ -99,7 +104,10 @@ interface AiSubtitleProvider {
     /** Drops cached subtitles of the current video and transcribes/translates it again. */
     fun retranslate()
 
-    /** Adds the current video to the background queue (whole file, keeps running after leaving the player). */
+    /**
+     * Adds the current video to the background queue (whole file, keeps running after leaving the
+     * player).
+     */
     fun enqueueCurrentInBackground()
 
     /** Tries a one-line translation with the saved keys; returns a multi-line report. */

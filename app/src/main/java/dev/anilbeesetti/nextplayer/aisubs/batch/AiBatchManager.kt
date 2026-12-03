@@ -44,7 +44,12 @@ data class BatchJob(
     val progress: Float
         get() = when {
             status == BatchStatus.DONE -> 1f
-            durationMs > 0 -> (progressMs.toFloat() / durationMs).coerceIn(0f, 1f)
+
+            durationMs > 0 -> (progressMs.toFloat() / durationMs).coerceIn(
+                0f,
+                1f,
+            )
+
             else -> 0f
         }
 }
@@ -74,11 +79,23 @@ class AiBatchManager private constructor(private val context: Context) {
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
-            CoroutineExceptionHandler { _, e -> android.util.Log.e("AiBatch", "unhandled", e) },
+            CoroutineExceptionHandler { _, e ->
+                android.util.Log.e(
+                    "AiBatch",
+                    "unhandled",
+                    e,
+                )
+            },
     )
     private val settingsStore = ApiKeySettingsStore(context)
-    private val translator = HybridGroqTranslator(settingsStore, MlKitOfflineTranslator())
-    private val modelDir = File(context.filesDir, "sensevoice").apply { mkdirs() }
+    private val translator = HybridGroqTranslator(
+        settingsStore,
+        MlKitOfflineTranslator(),
+    )
+    private val modelDir = File(
+        context.filesDir,
+        "sensevoice",
+    ).apply { mkdirs() }
     private val downloader = ModelDownloadManager(modelDir)
     private val ids = AtomicLong(1)
 
@@ -90,8 +107,13 @@ class AiBatchManager private constructor(private val context: Context) {
     private var currentRun: Pair<Long, Job>? = null
 
     fun displayName(uri: Uri): String = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
     }.getOrNull() ?: uri.lastPathSegment ?: "video"
 
     fun enqueue(uri: Uri, name: String = displayName(uri)) {
@@ -100,7 +122,13 @@ class AiBatchManager private constructor(private val context: Context) {
             it.uri == uri && (it.status == BatchStatus.QUEUED || it.status == BatchStatus.RUNNING)
         }
         if (dup) return
-        _jobs.update { it + BatchJob(id = ids.getAndIncrement(), uri = uri, name = name) }
+        _jobs.update {
+            it + BatchJob(
+                id = ids.getAndIncrement(),
+                uri = uri,
+                name = name,
+            )
+        }
         startService()
         ensureWorker()
     }
@@ -108,11 +136,18 @@ class AiBatchManager private constructor(private val context: Context) {
     fun cancel(id: Long) {
         val job = _jobs.value.firstOrNull { it.id == id } ?: return
         when (job.status) {
-            BatchStatus.QUEUED -> patch(id) { copy(status = BatchStatus.CANCELED, detail = "ยกเลิกแล้ว") }
+            BatchStatus.QUEUED -> patch(id) {
+                copy(
+                    status = BatchStatus.CANCELED,
+                    detail = "ยกเลิกแล้ว",
+                )
+            }
+
             BatchStatus.RUNNING -> {
                 currentRun?.takeIf { it.first == id }?.second?.cancel()
                 pipeline?.resetForNewVideo()
             }
+
             else -> Unit
         }
     }
@@ -123,7 +158,14 @@ class AiBatchManager private constructor(private val context: Context) {
         if (job.status == BatchStatus.QUEUED || job.status == BatchStatus.RUNNING) return
         runCatching { cacheFileFor(job.uri).delete() }
         patch(id) {
-            copy(status = BatchStatus.QUEUED, detail = "", cueCount = 0, translatedCount = 0, progressMs = 0L, savedTo = null)
+            copy(
+                status = BatchStatus.QUEUED,
+                detail = "",
+                cueCount = 0,
+                translatedCount = 0,
+                progressMs = 0L,
+                savedTo = null,
+            )
         }
         startService()
         ensureWorker()
@@ -144,7 +186,12 @@ class AiBatchManager private constructor(private val context: Context) {
     fun stopForForegroundTimeout() {
         currentRun?.let { (id, job) ->
             job.cancel()
-            patch(id) { copy(status = BatchStatus.FAILED, detail = "ระบบหยุดงานเบื้องหลังเพราะครบเวลา กลับมาเริ่มใหม่ได้") }
+            patch(id) {
+                copy(
+                    status = BatchStatus.FAILED,
+                    detail = "ระบบหยุดงานเบื้องหลังเพราะครบเวลา กลับมาเริ่มใหม่ได้",
+                )
+            }
         }
         worker?.cancel()
         AiLog.e("batch queue stopped: foreground service timeout")
@@ -161,8 +208,23 @@ class AiBatchManager private constructor(private val context: Context) {
         val job = _jobs.value.firstOrNull { it.id == id } ?: return
         scope.launch {
             val cues = SrtCacheManager.loadFromSrt(cacheFileFor(job.uri))
-            SrtSaver.save(context, job.uri, job.name, cues, prefs.format, prefs.saveMode, prefs.customTreeUri)
-                .onSuccess { path -> patch(id) { copy(savedTo = path, detail = "บันทึกแล้ว") } }
+            SrtSaver.save(
+                context,
+                job.uri,
+                job.name,
+                cues,
+                prefs.format,
+                prefs.saveMode,
+                prefs.customTreeUri,
+            )
+                .onSuccess { path ->
+                    patch(id) {
+                        copy(
+                            savedTo = path,
+                            detail = "บันทึกแล้ว",
+                        )
+                    }
+                }
                 .onFailure { e -> patch(id) { copy(detail = "บันทึกไม่สำเร็จ: ${e.message}") } }
         }
     }
@@ -187,12 +249,22 @@ class AiBatchManager private constructor(private val context: Context) {
 
     private suspend fun process(job: BatchJob) = coroutineScope {
         val id = job.id
-        patch(id) { copy(status = BatchStatus.RUNNING, detail = "เริ่มทำงาน...") }
+        patch(id) {
+            copy(
+                status = BatchStatus.RUNNING,
+                detail = "เริ่มทำงาน...",
+            )
+        }
         try {
             var waitedForWifiMs = 0L
             while (prefs.wifiOnly && !isUnmetered()) {
                 if (waitedForWifiMs >= WIFI_WAIT_LIMIT_MS) {
-                    patch(id) { copy(status = BatchStatus.FAILED, detail = "รอ Wi-Fi นานเกินไป จึงหยุดงานนี้") }
+                    patch(id) {
+                        copy(
+                            status = BatchStatus.FAILED,
+                            detail = "รอ Wi-Fi นานเกินไป จึงหยุดงานนี้",
+                        )
+                    }
                     return@coroutineScope
                 }
                 patch(id) { copy(detail = "รอ Wi-Fi (ตั้งค่าให้ทำงานเฉพาะ Wi-Fi)") }
@@ -203,13 +275,23 @@ class AiBatchManager private constructor(private val context: Context) {
                 patch(id) { copy(detail = "กำลังดาวน์โหลดโมเดล (~228 MB)...") }
                 downloader.downloadSenseVoiceModel(onComplete = {})
                 if (!downloader.checkInstalled()) {
-                    patch(id) { copy(status = BatchStatus.FAILED, detail = "ดาวน์โหลดโมเดลไม่สำเร็จ ตรวจอินเทอร์เน็ต") }
+                    patch(id) {
+                        copy(
+                            status = BatchStatus.FAILED,
+                            detail = "ดาวน์โหลดโมเดลไม่สำเร็จ ตรวจอินเทอร์เน็ต",
+                        )
+                    }
                     return@coroutineScope
                 }
             }
             val p = ensurePipeline()
             if (!p.isModelReady() && !p.reloadModelIfAvailable()) {
-                patch(id) { copy(status = BatchStatus.FAILED, detail = "โหลดโมเดลไม่สำเร็จ") }
+                patch(id) {
+                    copy(
+                        status = BatchStatus.FAILED,
+                        detail = "โหลดโมเดลไม่สำเร็จ",
+                    )
+                }
                 return@coroutineScope
             }
             p.resetForNewVideo()
@@ -227,42 +309,82 @@ class AiBatchManager private constructor(private val context: Context) {
                     }
                 }
             }
-            val statusWatcher = launch { p.statusText.collect { s -> patch(id) { copy(detail = s) } } }
+            val statusWatcher = launch {
+                p.statusText.collect { s -> patch(id) { copy(detail = s) } }
+            }
 
             // Position = Long.MAX_VALUE: the look-ahead limit never kicks in, so the whole file is read.
-            p.startOrSeek(job.uri, 0L, cache) { Long.MAX_VALUE }
+            p.startOrSeek(
+                job.uri,
+                0L,
+                cache,
+            ) { Long.MAX_VALUE }
             p.awaitFinish()
             cueWatcher.cancel()
             statusWatcher.cancel()
 
             val cues = SrtCacheManager.loadFromSrt(cache)
             if (cues.isEmpty()) {
-                patch(id) { copy(status = BatchStatus.FAILED, detail = "ไม่พบเสียงพูดในไฟล์นี้") }
+                patch(id) {
+                    copy(
+                        status = BatchStatus.FAILED,
+                        detail = "ไม่พบเสียงพูดในไฟล์นี้",
+                    )
+                }
                 return@coroutineScope
             }
             var saved: String? = null
             var detail = "เสร็จแล้ว ${cues.size} ประโยค"
             if (prefs.autoSave) {
-                SrtSaver.save(context, job.uri, job.name, cues, prefs.format, prefs.saveMode, prefs.customTreeUri)
+                SrtSaver.save(
+                    context,
+                    job.uri,
+                    job.name,
+                    cues,
+                    prefs.format,
+                    prefs.saveMode,
+                    prefs.customTreeUri,
+                )
                     .onSuccess { saved = it }
                     .onFailure { detail += " (บันทึก SRT ไม่สำเร็จ: ${it.message})" }
             }
-            patch(id) { copy(status = BatchStatus.DONE, detail = detail, savedTo = saved) }
+            patch(id) {
+                copy(
+                    status = BatchStatus.DONE,
+                    detail = detail,
+                    savedTo = saved,
+                )
+            }
         } catch (e: CancellationException) {
             pipeline?.resetForNewVideo()
-            patch(id) { copy(status = BatchStatus.CANCELED, detail = "ยกเลิกแล้ว") }
+            patch(id) {
+                copy(
+                    status = BatchStatus.CANCELED,
+                    detail = "ยกเลิกแล้ว",
+                )
+            }
             throw e
         } catch (e: Throwable) {
-            patch(id) { copy(status = BatchStatus.FAILED, detail = "ผิดพลาด: ${e.message ?: e.javaClass.simpleName}") }
+            patch(id) {
+                copy(
+                    status = BatchStatus.FAILED,
+                    detail = "ผิดพลาด: ${e.message ?: e.javaClass.simpleName}",
+                )
+            }
         }
     }
 
     @Synchronized
-    private fun ensurePipeline(): SenseVoicePipeline =
-        pipeline ?: SenseVoicePipeline(context, modelDir, translator, scope).also { pipeline = it }
+    private fun ensurePipeline(): SenseVoicePipeline = pipeline ?: SenseVoicePipeline(
+        context,
+        modelDir,
+        translator,
+        scope,
+    ).also { pipeline = it }
 
     private fun isUnmetered(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+            as android.net.ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
@@ -280,7 +402,10 @@ class AiBatchManager private constructor(private val context: Context) {
     private fun durationOf(uri: Uri): Long = runCatching {
         val r = MediaMetadataRetriever()
         try {
-            r.setDataSource(context, uri)
+            r.setDataSource(
+                context,
+                uri,
+            )
             r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L
         } finally {
             r.release()
@@ -288,5 +413,8 @@ class AiBatchManager private constructor(private val context: Context) {
     }.getOrDefault(0L)
 
     /** Same cache file the player's engine uses for this video. */
-    private fun cacheFileFor(uri: Uri): File = SrtCacheRepository.fileFor(context, uri)
+    private fun cacheFileFor(uri: Uri): File = SrtCacheRepository.fileFor(
+        context,
+        uri,
+    )
 }

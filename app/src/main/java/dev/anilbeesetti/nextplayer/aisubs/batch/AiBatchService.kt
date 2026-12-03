@@ -31,18 +31,30 @@ class AiBatchService : Service() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "แปลซับ AI เบื้องหลัง", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(
+                CHANNEL,
+                "แปลซับ AI เบื้องหลัง",
+                NotificationManager.IMPORTANCE_LOW,
+            ),
         )
         ServiceCompat.startForeground(
             this,
             NOTIFICATION_ID,
-            build("เตรียมคิวแปล...", 0, true),
+            build(
+                "เตรียมคิวแปล...",
+                0,
+                true,
+            ),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
         )
         scope.launch {
             AiBatchManager.get(this@AiBatchService).jobs.collect { jobs ->
                 val total = jobs.size
-                val done = jobs.count { it.status == BatchStatus.DONE || it.status == BatchStatus.FAILED || it.status == BatchStatus.CANCELED }
+                val done = jobs.count {
+                    it.status == BatchStatus.DONE ||
+                        it.status == BatchStatus.FAILED ||
+                        it.status == BatchStatus.CANCELED
+                }
                 val running = jobs.firstOrNull { it.status == BatchStatus.RUNNING }
                 val text = if (running != null) {
                     "${done + 1}/$total · ${running.name}"
@@ -50,7 +62,15 @@ class AiBatchService : Service() {
                     "เสร็จ $done/$total"
                 }
                 val pct = ((running?.progress ?: 0f) * 100).toInt()
-                nm.notify(NOTIFICATION_ID, build(text, pct, running == null || running.durationMs <= 0))
+                nm.notify(
+                    NOTIFICATION_ID,
+                    build(
+                        text,
+                        pct,
+                        running == null ||
+                            running.durationMs <= 0,
+                    ),
+                )
             }
         }
     }
@@ -72,11 +92,18 @@ class AiBatchService : Service() {
     }
 
     private fun build(text: String, percent: Int, indeterminate: Boolean): Notification =
-        NotificationCompat.Builder(this, CHANNEL)
+        NotificationCompat.Builder(
+            this,
+            CHANNEL,
+        )
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("แปลซับ AI เบื้องหลัง")
             .setContentText(text)
-            .setProgress(100, percent, indeterminate)
+            .setProgress(
+                100,
+                percent,
+                indeterminate,
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
@@ -86,11 +113,22 @@ class AiBatchService : Service() {
         private const val NOTIFICATION_ID = 4107
 
         fun start(context: Context) {
-            ContextCompat.startForegroundService(context, Intent(context, AiBatchService::class.java))
+            ContextCompat.startForegroundService(
+                context,
+                Intent(
+                    context,
+                    AiBatchService::class.java,
+                ),
+            )
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, AiBatchService::class.java))
+            context.stopService(
+                Intent(
+                    context,
+                    AiBatchService::class.java,
+                ),
+            )
         }
     }
 }

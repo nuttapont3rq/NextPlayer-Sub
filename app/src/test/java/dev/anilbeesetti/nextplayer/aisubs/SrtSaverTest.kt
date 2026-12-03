@@ -29,7 +29,10 @@ class SrtSaverTest {
 
     @Test
     fun `dual format writes the translation above the source line`() {
-        val text = SrtSaver.build(cues, SrtFormat.DUAL)
+        val text = SrtSaver.build(
+            cues,
+            SrtFormat.DUAL,
+        )
 
         assertTrue(text.contains("สวัสดี\nこんにちは"))
         // Untranslated cues fall back to the source line only.
@@ -38,7 +41,10 @@ class SrtSaverTest {
 
     @Test
     fun `thai only format never emits the source text`() {
-        val text = SrtSaver.build(cues, SrtFormat.THAI_ONLY)
+        val text = SrtSaver.build(
+            cues,
+            SrtFormat.THAI_ONLY,
+        )
 
         assertTrue(text.contains("สวัสดี"))
         assertFalse(text.contains("こんにちは"))
@@ -48,7 +54,10 @@ class SrtSaverTest {
 
     @Test
     fun `source only format ignores translations`() {
-        val text = SrtSaver.build(cues, SrtFormat.SOURCE_ONLY)
+        val text = SrtSaver.build(
+            cues,
+            SrtFormat.SOURCE_ONLY,
+        )
 
         assertTrue(text.contains("こんにちは"))
         assertFalse(text.contains("สวัสดี"))
@@ -73,7 +82,10 @@ class SrtSaverTest {
             ),
         )
 
-        val text = SrtSaver.build(empty, SrtFormat.DUAL)
+        val text = SrtSaver.build(
+            empty,
+            SrtFormat.DUAL,
+        )
 
         assertTrue(text.startsWith("1\n"))
         assertTrue(text.contains("00:00:01,000 --> 00:00:02,000"))

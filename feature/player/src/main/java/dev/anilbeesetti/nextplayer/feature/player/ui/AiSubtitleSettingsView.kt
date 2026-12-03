@@ -84,14 +84,21 @@ fun AiSubtitleControls(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        SwitchRow("เปิดซับ AI (ถอดเสียง + แปลไทย)", enabled) { turnOn ->
+        SwitchRow(
+            "เปิดซับ AI (ถอดเสียง + แปลไทย)",
+            enabled,
+        ) { turnOn ->
             if (turnOn && !consent) askConsent = true else provider.setEnabled(turnOn)
         }
-        if (!consent) Text(
-            text = "ยังไม่ได้ยอมรับการส่งข้อความซับออกไปแปลบนคลาวด์ — ระบบจะถามอีกครั้งเมื่อเปิดใช้งาน",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (!consent) {
+            Text(
+                text =
+                    "ยังไม่ได้ยอมรับการส่งข้อความซับออกไปแปลบนคลาวด์ — " +
+                        "ระบบจะถามอีกครั้งเมื่อเปิดใช้งาน",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
             text = status,
             style = MaterialTheme.typography.bodySmall,
@@ -108,18 +115,36 @@ fun AiSubtitleControls(
         }
 
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
-        Text("การแสดงผล", style = MaterialTheme.typography.titleSmall)
-        SwitchRow("แสดงต้นฉบับ (CJK)", display.showSource) {
+        Text(
+            "การแสดงผล",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        SwitchRow(
+            "แสดงต้นฉบับ (CJK)",
+            display.showSource,
+        ) {
             provider.updateDisplay(display.copy(showSource = it))
         }
-        SwitchRow("แสดงคำแปลไทย", display.showTranslated) {
+        SwitchRow(
+            "แสดงคำแปลไทย",
+            display.showTranslated,
+        ) {
             provider.updateDisplay(display.copy(showTranslated = it))
         }
-        SwitchRow("ตัวหนา", display.bold) { provider.updateDisplay(display.copy(bold = it)) }
-        SwitchRow("ต้นฉบับอยู่บน (ปิด = คำแปลไทยอยู่บน)", display.sourceOnTop) {
+        SwitchRow(
+            "ตัวหนา",
+            display.bold,
+        ) { provider.updateDisplay(display.copy(bold = it)) }
+        SwitchRow(
+            "ต้นฉบับอยู่บน (ปิด = คำแปลไทยอยู่บน)",
+            display.sourceOnTop,
+        ) {
             provider.updateDisplay(display.copy(sourceOnTop = it))
         }
-        SwitchRow("ตัวอักษรขอบ+เงา (ปิด = กล่องพื้นหลัง)", display.outlineMode) {
+        SwitchRow(
+            "ตัวอักษรขอบ+เงา (ปิด = กล่องพื้นหลัง)",
+            display.outlineMode,
+        ) {
             provider.updateDisplay(display.copy(outlineMode = it))
         }
         Text(
@@ -127,22 +152,48 @@ fun AiSubtitleControls(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        SliderRow("ขนาดต้นฉบับ", display.sourceSizeSp, 10f..32f, "${display.sourceSizeSp.toInt()} sp") {
+        SliderRow(
+            "ขนาดต้นฉบับ",
+            display.sourceSizeSp,
+            10f..32f,
+            "${display.sourceSizeSp.toInt()} sp",
+        ) {
             provider.updateDisplay(display.copy(sourceSizeSp = it))
         }
-        SliderRow("ขนาดคำแปล", display.translatedSizeSp, 12f..40f, "${display.translatedSizeSp.toInt()} sp") {
+        SliderRow(
+            "ขนาดคำแปล",
+            display.translatedSizeSp,
+            12f..40f,
+            "${display.translatedSizeSp.toInt()} sp",
+        ) {
             provider.updateDisplay(display.copy(translatedSizeSp = it))
         }
-        SliderRow("ความเข้มพื้นหลัง", display.backgroundAlpha, 0f..1f, "${(display.backgroundAlpha * 100).toInt()}%") {
+        SliderRow(
+            "ความเข้มพื้นหลัง",
+            display.backgroundAlpha,
+            0f..1f,
+            "${(display.backgroundAlpha * 100).toInt()}%",
+        ) {
             provider.updateDisplay(display.copy(backgroundAlpha = it))
         }
-        SliderRow("ระยะจากขอบล่าง", display.bottomPaddingDp, 0f..160f, "${display.bottomPaddingDp.toInt()} dp") {
+        SliderRow(
+            "ระยะจากขอบล่าง",
+            display.bottomPaddingDp,
+            0f..160f,
+            "${display.bottomPaddingDp.toInt()} dp",
+        ) {
             provider.updateDisplay(display.copy(bottomPaddingDp = it))
         }
 
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
-        Text("ปรับจังหวะซับ", style = MaterialTheme.typography.titleSmall)
-        DelayRow(display, provider)
+        Text(
+            "ปรับจังหวะซับ",
+            style = MaterialTheme.typography.titleSmall,
+        )
+        DelayRow(
+            display,
+            provider,
+        )
 
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
         FilledTonalButton(
@@ -171,10 +222,13 @@ fun AiSubtitleControls(
             title = { Text("ข้อความซับจะถูกส่งออกไปแปล") },
             text = {
                 Text(
-                    "เพื่อแปลซับ AI ต้องส่งข้อความที่ถอดเสียงได้ (บทพูดในวิดีโอ) ไปยังผู้ให้บริการที่คุณตั้งค่าไว้ " +
-                        "(ค่าเริ่มต้น: Groq และ OpenRouter) ผู้ให้บริการเหล่านั้นจะเห็นเนื้อหาบทพูดของคุณ\n\n" +
+                    "เพื่อแปลซับ AI ต้องส่งข้อความที่ถอดเสียงได้ " +
+                        "(บทพูดในวิดีโอ) ไปยังผู้ให้บริการที่คุณตั้งค่าไว้ " +
+                        "(ค่าเริ่มต้น: Groq และ OpenRouter) " +
+                        "ผู้ให้บริการเหล่านั้นจะเห็นเนื้อหาบทพูดของคุณ\n\n" +
                         "• API key เก็บไว้ในเครื่องนี้เท่านั้น ไม่ถูกสำรองขึ้นคลาวด์\n" +
-                        "• ถ้าไม่มีคีย์หรือแปลไม่สำเร็จ ระบบจะใช้ ML Kit บนเครื่องแทน (ไม่ส่งข้อมูลออก)\n" +
+                        "• ถ้าไม่มีคีย์หรือแปลไม่สำเร็จ " +
+                        "ระบบจะใช้ ML Kit บนเครื่องแทน (ไม่ส่งข้อมูลออก)\n" +
                         "• ไฟล์วิดีโอไม่ถูกอัปโหลด มีเพียงข้อความบทพูดเท่านั้น",
                 )
             },
@@ -212,8 +266,15 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = onChange)
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+        )
     }
 }
 
@@ -230,17 +291,32 @@ private fun SliderRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-            Text(valueText, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                valueText,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+        )
     }
 }
 
 @Composable
 private fun DelayRow(display: AiDisplaySettings, provider: AiSubtitleProvider) {
     fun shift(deltaMs: Long) = provider.updateDisplay(
-        display.copy(delayMs = (display.delayMs + deltaMs).coerceIn(-10_000L, 10_000L)),
+        display.copy(
+            delayMs = (display.delayMs + deltaMs).coerceIn(
+                -10_000L,
+                10_000L,
+            ),
+        ),
     )
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(

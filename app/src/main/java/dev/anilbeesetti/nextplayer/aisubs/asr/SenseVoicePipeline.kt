@@ -2,13 +2,26 @@ package dev.anilbeesetti.nextplayer.aisubs.asr
 
 import android.content.Context
 import android.net.Uri
-import com.k2fsa.sherpa.onnx.*
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import dev.anilbeesetti.nextplayer.aisubs.data.translation.HybridGroqTranslator
 import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheManager
 import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 private const val MAX_TRANSLATE_BATCH = 4
 private const val SRT_EXPORT_INTERVAL_MS = 20_000L
@@ -17,9 +30,12 @@ class SenseVoicePipeline(
     private val context: Context,
     private val modelDir: File,
     private val translator: HybridGroqTranslator,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
 ) {
-    private val extractor = Mp4PcmLookAheadExtractor(context, maxLookAheadMs = 45_000L)
+    private val extractor = Mp4PcmLookAheadExtractor(
+        context,
+        maxLookAheadMs = 45_000L,
+    )
     private var recognizer: OfflineRecognizer? = null
     private var activeJob: Job? = null
     private var lastSrtExportMs = 0L
@@ -39,8 +55,14 @@ class SenseVoicePipeline(
 
     @Synchronized
     fun reloadModelIfAvailable(): Boolean {
-        val modelFile = File(modelDir, "model.int8.onnx")
-        val tokensFile = File(modelDir, "tokens.txt")
+        val modelFile = File(
+            modelDir,
+            "model.int8.onnx",
+        )
+        val tokensFile = File(
+            modelDir,
+            "tokens.txt",
+        )
         if (!modelFile.exists() || !tokensFile.exists() || modelFile.length() < 100_000_000L) {
             _statusText.value = "ยังไม่ได้ติดตั้งโมเดล SenseVoice (กดดาวน์โหลดที่หน้าแรก)"
             return false
@@ -50,21 +72,24 @@ class SenseVoicePipeline(
             val senseConfig = OfflineSenseVoiceModelConfig(
                 model = modelFile.absolutePath,
                 language = "auto",
-                useInverseTextNormalization = true
+                useInverseTextNormalization = true,
             )
             val modelConfig = OfflineModelConfig(
                 senseVoice = senseConfig,
                 tokens = tokensFile.absolutePath,
                 numThreads = 4,
                 debug = false,
-                provider = "cpu"
+                provider = "cpu",
             )
             recognizer = OfflineRecognizer(
                 assetManager = null,
                 config = OfflineRecognizerConfig(
-                    featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-                    modelConfig = modelConfig
-                )
+                    featConfig = FeatureConfig(
+                        sampleRate = 16000,
+                        featureDim = 80,
+                    ),
+                    modelConfig = modelConfig,
+                ),
             )
             _statusText.value = "โมเดล SenseVoice CJK พร้อมใช้งาน"
             true
@@ -78,7 +103,7 @@ class SenseVoicePipeline(
         videoUri: Uri,
         startPosMs: Long,
         srtCacheFile: File,
-        positionProvider: () -> Long
+        positionProvider: () -> Long,
     ) {
         activeJob?.cancel()
 
@@ -99,7 +124,9 @@ class SenseVoicePipeline(
 
         activeJob = scope.launch(Dispatchers.Default) {
             // ASR and translation run in parallel: ASR never waits for the network.
-            val translateChannel = kotlinx.coroutines.channels.Channel<SubtitleCue>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            val translateChannel = kotlinx.coroutines.channels.Channel<SubtitleCue>(
+                kotlinx.coroutines.channels.Channel.UNLIMITED,
+            )
             val translateJob = launch(Dispatchers.IO) {
                 val history = ArrayDeque<String>(4)
                 while (true) {
@@ -112,24 +139,36 @@ class SenseVoicePipeline(
                             batch.add(next)
                         }
                     }
-                    flushBatch(batch.toList(), history, srtCacheFile)
+                    flushBatch(
+                        batch.toList(),
+                        history,
+                        srtCacheFile,
+                    )
                 }
             }
             _statusText.value = "กำลังสกัดเสียงล่วงหน้า..."
 
             try {
-                extractor.extractSpeechSegments(videoUri, startPosMs, positionProvider)
+                extractor.extractSpeechSegments(
+                    videoUri,
+                    startPosMs,
+                    positionProvider,
+                )
                     .collect { seg ->
                         val rec = recognizer ?: return@collect
                         // ข้ามช่วงที่มีซับในแคชอยู่แล้ว
                         val alreadyCovered = _cues.value.any {
-                            kotlin.math.abs(it.startMs - seg.startMs) < 600L && !it.translatedText.isNullOrBlank()
+                            kotlin.math.abs(it.startMs - seg.startMs) < 600L &&
+                                !it.translatedText.isNullOrBlank()
                         }
                         if (alreadyCovered) return@collect
 
                         val stream = rec.createStream()
                         val text = try {
-                            stream.acceptWaveform(seg.pcm16kMono, 16000)
+                            stream.acceptWaveform(
+                                seg.pcm16kMono,
+                                16000,
+                            )
                             rec.decode(stream)
                             rec.getResult(stream).text.trim()
                         } finally {
@@ -137,7 +176,12 @@ class SenseVoicePipeline(
                         }
 
                         if (text.isNotEmpty()) {
-                            val cue = SubtitleCue(seg.startMs.toInt(), seg.startMs, seg.endMs, text) // id = startMs: stable across seeks
+                            val cue = SubtitleCue(
+                                seg.startMs.toInt(),
+                                seg.startMs,
+                                seg.endMs,
+                                text,
+                            ) // id = startMs: stable across seeks
                             upsertCue(cue)
                             translateChannel.trySend(cue)
                             _statusText.value = "ถอดเสียงล่วงหน้าได้ ${_cues.value.size} ประโยค"
@@ -147,7 +191,10 @@ class SenseVoicePipeline(
                 translateChannel.close()
             }
             translateJob.join()
-            saveSrtCache(srtCacheFile, force = true)
+            saveSrtCache(
+                srtCacheFile,
+                force = true,
+            )
             _statusText.value = "พร้อมเล่นซับครบ ${_cues.value.size} ประโยค"
         }
     }
@@ -165,10 +212,13 @@ class SenseVoicePipeline(
     private suspend fun flushBatch(
         batch: List<SubtitleCue>,
         history: ArrayDeque<String>,
-        srtCacheFile: File
+        srtCacheFile: File,
     ) {
         _statusText.value = "กำลังแปลไทย (${batch.size} ประโยค)..."
-        val translatedMap = translator.translateBatchWithFallback(batch, history.toList())
+        val translatedMap = translator.translateBatchWithFallback(
+            batch,
+            history.toList(),
+        )
         _cues.update { list ->
             list.map { c -> translatedMap[c.id]?.let { t -> c.copy(translatedText = t) } ?: c }
         }
@@ -177,17 +227,27 @@ class SenseVoicePipeline(
             history.addLast("${c.sourceText} -> ${translatedMap[c.id] ?: ""}")
         }
         // Rewriting the whole file after every 4 cues is O(n²) on long videos; checkpoint instead.
-        saveSrtCache(srtCacheFile, force = false)
-        _statusText.value = if (translatedMap.size < batch.size)
+        saveSrtCache(
+            srtCacheFile,
+            force = false,
+        )
+        _statusText.value = if (translatedMap.size < batch.size) {
             "แปลไม่ครบ ${translatedMap.size}/${batch.size} (HTTP ${translator.lastHttpCode})"
-        else "ซับพร้อมแสดงผล (${_cues.value.size} ประโยค)"
+        } else {
+            "ซับพร้อมแสดงผล (${_cues.value.size} ประโยค)"
+        }
     }
 
     private fun saveSrtCache(file: File, force: Boolean) {
         val now = System.currentTimeMillis()
         if (!force && now - lastSrtExportMs < SRT_EXPORT_INTERVAL_MS) return
         lastSrtExportMs = now
-        runCatching { SrtCacheManager.exportToSrt(_cues.value, file) }
+        runCatching {
+            SrtCacheManager.exportToSrt(
+                _cues.value,
+                file,
+            )
+        }
     }
 
     private fun upsertCue(cue: SubtitleCue) {

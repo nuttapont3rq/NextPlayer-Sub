@@ -4,9 +4,9 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import dev.anilbeesetti.nextplayer.aisubs.ui.AiBatchRoute
+import dev.anilbeesetti.nextplayer.aisubs.ui.AiBatchScreen
 import dev.anilbeesetti.nextplayer.aisubs.ui.AiLogRoute
 import dev.anilbeesetti.nextplayer.aisubs.ui.AiLogScreen
-import dev.anilbeesetti.nextplayer.aisubs.ui.AiBatchScreen
 import dev.anilbeesetti.nextplayer.aisubs.ui.AiSubtitleSettingsRoute
 import dev.anilbeesetti.nextplayer.aisubs.ui.AiSubtitleSettingsScreen
 import dev.anilbeesetti.nextplayer.settings.Setting

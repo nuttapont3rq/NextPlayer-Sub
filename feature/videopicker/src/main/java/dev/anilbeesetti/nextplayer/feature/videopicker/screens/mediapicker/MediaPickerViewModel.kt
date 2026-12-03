@@ -8,6 +8,7 @@ import androidx.compose.runtime.Stable
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.viewModelScope
+import dev.anilbeesetti.nextplayer.core.common.AiBatchBridge
 import dev.anilbeesetti.nextplayer.core.common.extensions.prettyName
 import dev.anilbeesetti.nextplayer.core.common.service.system.SystemService
 import dev.anilbeesetti.nextplayer.core.common.storagePermission
@@ -22,7 +23,6 @@ import dev.anilbeesetti.nextplayer.core.domain.GetSortedVideosUseCase
 import dev.anilbeesetti.nextplayer.core.domain.MediaHolder
 import dev.anilbeesetti.nextplayer.core.media.services.MediaOperationsService
 import dev.anilbeesetti.nextplayer.core.media.services.TransferEvent
-import dev.anilbeesetti.nextplayer.core.common.AiBatchBridge
 import dev.anilbeesetti.nextplayer.core.media.services.TransferMode
 import dev.anilbeesetti.nextplayer.core.media.services.TransferProgress
 import dev.anilbeesetti.nextplayer.core.media.services.TransferResult
@@ -363,13 +363,18 @@ class MediaPickerViewModel(
             val bridge = AiBatchBridge.enqueue
             val message = when {
                 bridge == null -> "ไม่พบระบบซับ AI ในแอปนี้"
+
                 videos.isEmpty() -> "ไม่พบวิดีโอในรายการที่เลือก"
+
                 else -> {
                     bridge(videos.map { it.uriString.toUri() to it.displayName })
                     "เพิ่ม ${videos.size} ไฟล์เข้าคิวแปลซับ AI เบื้องหลังแล้ว"
                 }
             }
-            systemService.showToast(text = message, Toast.LENGTH_SHORT)
+            systemService.showToast(
+                text = message,
+                Toast.LENGTH_SHORT,
+            )
         }
     }
 

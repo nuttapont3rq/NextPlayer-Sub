@@ -38,23 +38,42 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
-            CoroutineExceptionHandler { _, e -> _status.value = "ข้อผิดพลาด: ${e.message ?: e.javaClass.simpleName}" },
+            CoroutineExceptionHandler { _, e ->
+                _status.value =
+                    "ข้อผิดพลาด: ${e.message ?: e.javaClass.simpleName}"
+            },
     )
 
     private val settingsStore = ApiKeySettingsStore(appContext)
-    private val modelDir = File(appContext.filesDir, "sensevoice").apply { mkdirs() }
+    private val modelDir = File(
+        appContext.filesDir,
+        "sensevoice",
+    ).apply { mkdirs() }
     private val downloader = ModelDownloadManager(modelDir)
     private val translator = HybridGroqTranslator(
         settingsStore = settingsStore,
         offlineTranslator = MlKitOfflineTranslator(),
     )
-    private val prefs = appContext.getSharedPreferences("ai_subs_ui", Context.MODE_PRIVATE)
+    private val prefs = appContext.getSharedPreferences(
+        "ai_subs_ui",
+        Context.MODE_PRIVATE,
+    )
 
-    private val _enabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, false))
+    private val _enabled = MutableStateFlow(
+        prefs.getBoolean(
+            KEY_ENABLED,
+            false,
+        ),
+    )
     private val _cues = MutableStateFlow<List<AiCue>>(emptyList())
     private val _status = MutableStateFlow("พร้อม")
     override val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
-    private val _networkConsent = MutableStateFlow(prefs.getBoolean(KEY_CONSENT, false))
+    private val _networkConsent = MutableStateFlow(
+        prefs.getBoolean(
+            KEY_CONSENT,
+            false,
+        ),
+    )
     override val networkConsent: StateFlow<Boolean> = _networkConsent.asStateFlow()
     override val cues: StateFlow<List<AiCue>> = _cues.asStateFlow()
     override val status: StateFlow<String> = _status.asStateFlow()
@@ -63,7 +82,13 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
         // Every status change (incl. HTTP/translation errors) goes to the log screen.
         scope.launch {
             _status.collect { st ->
-                if (st.contains("HTTP") || st.contains("ผิดพลาด") || st.contains("ไม่ครบ")) AiLog.e("player: $st") else AiLog.i("player: $st")
+                if (st.contains("HTTP") || st.contains("ผิดพลาด") ||
+                    st.contains("ไม่ครบ")
+                ) {
+                    AiLog.e("player: $st")
+                } else {
+                    AiLog.i("player: $st")
+                }
             }
         }
     }
@@ -84,7 +109,10 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
     override fun grantNetworkConsent() {
         if (_networkConsent.value) return
         _networkConsent.value = true
-        prefs.edit().putBoolean(KEY_CONSENT, true).apply()
+        prefs.edit().putBoolean(
+            KEY_CONSENT,
+            true,
+        ).apply()
         AiLog.i("network consent granted for AI subtitle translation")
         if (_enabled.value) startForCurrent()
     }
@@ -95,7 +123,10 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
             return
         }
         _enabled.value = value
-        prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+        prefs.edit().putBoolean(
+            KEY_ENABLED,
+            value,
+        ).apply()
         if (value) {
             startForCurrent()
         } else {
@@ -109,32 +140,92 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
     override fun updateDisplay(value: AiDisplaySettings) {
         _display.value = value
         prefs.edit()
-            .putBoolean("d_show_source", value.showSource)
-            .putBoolean("d_show_translated", value.showTranslated)
-            .putFloat("d_source_size", value.sourceSizeSp)
-            .putFloat("d_translated_size", value.translatedSizeSp)
-            .putFloat("d_bg_alpha", value.backgroundAlpha)
-            .putFloat("d_bottom_padding", value.bottomPaddingDp)
-            .putLong("d_delay_ms", value.delayMs)
-            .putBoolean("d_bold", value.bold)
-            .putBoolean("d_source_top", value.sourceOnTop)
-            .putBoolean("d_outline", value.outlineMode)
+            .putBoolean(
+                "d_show_source",
+                value.showSource,
+            )
+            .putBoolean(
+                "d_show_translated",
+                value.showTranslated,
+            )
+            .putFloat(
+                "d_source_size",
+                value.sourceSizeSp,
+            )
+            .putFloat(
+                "d_translated_size",
+                value.translatedSizeSp,
+            )
+            .putFloat(
+                "d_bg_alpha",
+                value.backgroundAlpha,
+            )
+            .putFloat(
+                "d_bottom_padding",
+                value.bottomPaddingDp,
+            )
+            .putLong(
+                "d_delay_ms",
+                value.delayMs,
+            )
+            .putBoolean(
+                "d_bold",
+                value.bold,
+            )
+            .putBoolean(
+                "d_source_top",
+                value.sourceOnTop,
+            )
+            .putBoolean(
+                "d_outline",
+                value.outlineMode,
+            )
             .apply()
     }
 
     private fun loadDisplay(): AiDisplaySettings {
         val d = AiDisplaySettings()
         return AiDisplaySettings(
-            showSource = prefs.getBoolean("d_show_source", d.showSource),
-            showTranslated = prefs.getBoolean("d_show_translated", d.showTranslated),
-            sourceSizeSp = prefs.getFloat("d_source_size", d.sourceSizeSp),
-            translatedSizeSp = prefs.getFloat("d_translated_size", d.translatedSizeSp),
-            backgroundAlpha = prefs.getFloat("d_bg_alpha", d.backgroundAlpha),
-            bottomPaddingDp = prefs.getFloat("d_bottom_padding", d.bottomPaddingDp),
-            delayMs = prefs.getLong("d_delay_ms", d.delayMs),
-            bold = prefs.getBoolean("d_bold", d.bold),
-            sourceOnTop = prefs.getBoolean("d_source_top", d.sourceOnTop),
-            outlineMode = prefs.getBoolean("d_outline", d.outlineMode),
+            showSource = prefs.getBoolean(
+                "d_show_source",
+                d.showSource,
+            ),
+            showTranslated = prefs.getBoolean(
+                "d_show_translated",
+                d.showTranslated,
+            ),
+            sourceSizeSp = prefs.getFloat(
+                "d_source_size",
+                d.sourceSizeSp,
+            ),
+            translatedSizeSp = prefs.getFloat(
+                "d_translated_size",
+                d.translatedSizeSp,
+            ),
+            backgroundAlpha = prefs.getFloat(
+                "d_bg_alpha",
+                d.backgroundAlpha,
+            ),
+            bottomPaddingDp = prefs.getFloat(
+                "d_bottom_padding",
+                d.bottomPaddingDp,
+            ),
+            delayMs = prefs.getLong(
+                "d_delay_ms",
+                d.delayMs,
+            ),
+            bold = prefs.getBoolean(
+                "d_bold",
+                d.bold,
+            ),
+            sourceOnTop = prefs.getBoolean(
+                "d_source_top",
+                d.sourceOnTop,
+            ),
+            outlineMode = prefs.getBoolean(
+                "d_outline",
+                d.outlineMode,
+            ),
         )
     }
 
@@ -146,8 +237,16 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
         startJob?.cancel()
         pipeline?.resetForNewVideo()
         _cues.value = emptyList()
-        SrtCacheRepository.invalidate(appContext, uri)
-        if (_enabled.value) startForCurrent() else _status.value = "ล้างแคชแล้ว (เปิดซับ AI เพื่อแปลใหม่)"
+        SrtCacheRepository.invalidate(
+            appContext,
+            uri,
+        )
+        if (_enabled.value) {
+            startForCurrent()
+        } else {
+            _status.value =
+                "ล้างแคชแล้ว (เปิดซับ AI เพื่อแปลใหม่)"
+        }
     }
 
     override fun enqueueCurrentInBackground() {
@@ -227,7 +326,14 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
 
     override suspend fun testConnection(): String =
         runCatching { translator.testConnection() }.getOrElse { "ผิดพลาด: ${it.message}" }
-            .also { AiLog.i("test connection: ${it.replace("\n", " | ")}") }
+            .also {
+                AiLog.i(
+                    "test connection: ${it.replace(
+                        "\n",
+                        " | ",
+                    )}",
+                )
+            }
 
     override fun saveSettings(settings: AiKeySettings) {
         settingsStore.saveSettings(
@@ -260,18 +366,34 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
         startJob?.cancel()
         startJob = scope.launch {
             val p = ensurePipeline()
-            p.startOrSeek(uri, startMs, srtFileFor(uri)) { posMs.get() }
+            p.startOrSeek(
+                uri,
+                startMs,
+                srtFileFor(uri),
+            ) { posMs.get() }
         }
     }
 
     @Synchronized
     private fun ensurePipeline(): SenseVoicePipeline {
         pipeline?.let { return it }
-        val p = SenseVoicePipeline(appContext, modelDir, translator, scope)
+        val p = SenseVoicePipeline(
+            appContext,
+            modelDir,
+            translator,
+            scope,
+        )
         pipeline = p
         scope.launch {
             p.cues.collect { list ->
-                _cues.value = list.map { AiCue(it.startMs, it.endMs, it.sourceText, it.translatedText) }
+                _cues.value = list.map {
+                    AiCue(
+                        it.startMs,
+                        it.endMs,
+                        it.sourceText,
+                        it.translatedText,
+                    )
+                }
             }
         }
         scope.launch { p.statusText.collect { _status.value = it } }
@@ -301,7 +423,10 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
         }
     }
 
-    private fun srtFileFor(uri: Uri): File = SrtCacheRepository.fileFor(appContext, uri)
+    private fun srtFileFor(uri: Uri): File = SrtCacheRepository.fileFor(
+        appContext,
+        uri,
+    )
 
     private companion object {
         const val KEY_ENABLED = "enabled"

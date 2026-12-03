@@ -13,21 +13,18 @@ class ApiKeySettingsStoreTest {
 
     private val store = ApiKeySettingsStore(RuntimeEnvironment.getApplication())
 
-    private fun save(
-        groqKeys: String,
-        fallbackKeys: String = "",
-        glossary: String = "",
-    ) = store.saveSettings(
-        groqKeysRaw = groqKeys,
-        groqModel = "qwen/qwen3.8-27b",
-        fallbackKeysRaw = fallbackKeys,
-        fallbackModel = "qwen/qwen-2.5-72b-instruct",
-        fallbackUrl = "https://openrouter.ai/api/v1/chat/completions",
-        customPrompt = "",
-        contextPreset = "GENERAL_MEDIA",
-        glossary = glossary,
-        extraPrompt = "",
-    )
+    private fun save(groqKeys: String, fallbackKeys: String = "", glossary: String = "") =
+        store.saveSettings(
+            groqKeysRaw = groqKeys,
+            groqModel = "qwen/qwen3.8-27b",
+            fallbackKeysRaw = fallbackKeys,
+            fallbackModel = "qwen/qwen-2.5-72b-instruct",
+            fallbackUrl = "https://openrouter.ai/api/v1/chat/completions",
+            customPrompt = "",
+            contextPreset = "GENERAL_MEDIA",
+            glossary = glossary,
+            extraPrompt = "",
+        )
 
     @Test
     fun `keys are split on commas, newlines, spaces and semicolons`() {
