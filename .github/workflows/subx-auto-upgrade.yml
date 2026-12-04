@@ -1,0 +1,2563 @@
+name: SubX Auto Edition & Direct APK Release
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/subx-auto-upgrade.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: subx-auto-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply SubX Auto-Generate, Clean Dark Bottom Sheets, Export Dialogs & Frameless L-Overlay
+        run: |
+          cat << 'PYEOF' > /tmp/apply_subx_auto.py
+          from pathlib import Path
+
+          def write_file(rel: str, content: str):
+              p = Path(rel)
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(content.lstrip("\n"), encoding="utf-8")
+              print("Wrote:", rel)
+
+          # 1. core/common/AiBatchBridge.kt
+          write_file(
+              "core/common/src/main/java/dev/anilbeesetti/nextplayer/core/common/AiBatchBridge.kt",
+              r'''package dev.anilbeesetti.nextplayer.core.common
+
+          import android.net.Uri
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+
+          data class AiCacheBadgeInfo(
+              val cueCount: Int,
+              val translatedCount: Int,
+              val progressPercent: Int,
+              val isRunning: Boolean = false,
+          ) {
+              val isComplete: Boolean
+                  get() = cueCount > 0 && progressPercent >= 100 && !isRunning
+          }
+
+          object AiBatchBridge {
+              @Volatile
+              var enqueue: ((List<Pair<Uri, String>>) -> Unit)? = null
+
+              @Volatile
+              var queryCacheBadge: ((Uri) -> AiCacheBadgeInfo?)? = null
+
+              private val _cacheVersion = MutableStateFlow(0L)
+              val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
+
+              fun notifyCacheChanged() {
+                  _cacheVersion.value = _cacheVersion.value + 1L
+              }
+          }
+          '''
+          )
+
+          # 2. SrtCacheRepository.kt
+          write_file(
+              "app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/domain/model/SrtCacheRepository.kt",
+              r'''package dev.anilbeesetti.nextplayer.aisubs.domain.model
+
+          import android.content.ContentValues
+          import android.content.Context
+          import android.graphics.Paint
+          import android.graphics.pdf.PdfDocument
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Environment
+          import android.provider.MediaStore
+          import android.provider.OpenableColumns
+          import dev.anilbeesetti.nextplayer.core.common.AiBatchBridge
+          import dev.anilbeesetti.nextplayer.core.common.AiCacheBadgeInfo
+          import java.io.ByteArrayOutputStream
+          import java.io.File
+          import java.security.MessageDigest
+          import java.util.Locale
+          import java.util.Properties
+          import java.util.concurrent.ConcurrentHashMap
+
+          data class SubxCachedItem(
+              val hash: String,
+              val uriString: String,
+              val mediaName: String,
+              val generatedFileName: String,
+              val sizeBytes: Long,
+              val updatedAtMs: Long,
+              val cueCount: Int,
+              val translatedCount: Int,
+              val progressPercent: Int,
+              val isComplete: Boolean,
+              val srtFile: File,
+          )
+
+          object SrtCacheRepository {
+              private const val DIRECTORY = "ai_srt"
+              private const val HASH_LENGTH = 24
+
+              private val liveProgress = ConcurrentHashMap<String, AiCacheBadgeInfo>()
+              private val badgeMemo = ConcurrentHashMap<String, AiCacheBadgeInfo>()
+
+              private fun persistentDir(context: Context): File = File(
+                  context.noBackupFilesDir ?: context.filesDir,
+                  DIRECTORY,
+              ).apply { mkdirs() }
+
+              private fun legacyDir(context: Context): File = File(
+                  context.cacheDir,
+                  DIRECTORY,
+              )
+
+              fun fileFor(context: Context, uri: Uri): File = File(
+                  persistentDir(context),
+                  "${hashOf(uri)}.srt",
+              )
+
+              private fun metaFileFor(context: Context, hash: String): File = File(
+                  persistentDir(context),
+                  "$hash.properties",
+              )
+
+              fun read(context: Context, uri: Uri): List<SubtitleCue> {
+                  val primary = fileFor(context, uri)
+                  if (primary.exists() && primary.length() > 10L) {
+                      val loaded = runCatching { SrtCacheManager.loadFromSrt(primary) }.getOrDefault(emptyList())
+                      if (loaded.isNotEmpty()) return loaded
+                  }
+                  val legacy = File(legacyDir(context), "${hashOf(uri)}.srt")
+                  if (legacy.exists() && legacy.length() > 10L) {
+                      val loaded = runCatching { SrtCacheManager.loadFromSrt(legacy) }.getOrDefault(emptyList())
+                      if (loaded.isNotEmpty()) {
+                          runCatching { legacy.copyTo(primary, overwrite = true) }
+                          return loaded
+                      }
+                  }
+                  return emptyList()
+              }
+
+              fun write(context: Context, uri: Uri, cues: List<SubtitleCue>) {
+                  writeWithProgress(
+                      context = context,
+                      uri = uri,
+                      cues = cues,
+                      progressPercent = 100,
+                      isComplete = true,
+                      isRunning = false,
+                  )
+              }
+
+              fun writeWithProgress(
+                  context: Context,
+                  uri: Uri,
+                  cues: List<SubtitleCue>,
+                  progressPercent: Int,
+                  isComplete: Boolean,
+                  isRunning: Boolean,
+              ) {
+                  if (cues.isEmpty()) return
+                  val hash = hashOf(uri)
+                  val f = File(persistentDir(context), "$hash.srt")
+                  val mediaName = resolveMediaDisplayName(context, uri)
+                  runCatching {
+                      SrtCacheManager.exportToSrt(cues, f)
+                      val trCount = cues.count { !it.translatedText.isNullOrBlank() }
+                      val pct = if (isComplete) 100 else progressPercent.coerceIn(1, 99)
+                      val props = Properties().apply {
+                          setProperty("uri", uri.toString())
+                          setProperty("mediaName", mediaName)
+                          setProperty("cueCount", cues.size.toString())
+                          setProperty("translatedCount", trCount.toString())
+                          setProperty("progress", pct.toString())
+                          setProperty("complete", isComplete.toString())
+                          setProperty("updatedAt", System.currentTimeMillis().toString())
+                      }
+                      metaFileFor(context, hash).outputStream().use { props.store(it, null) }
+
+                      val info = AiCacheBadgeInfo(
+                          cueCount = cues.size,
+                          translatedCount = trCount,
+                          progressPercent = pct,
+                          isRunning = isRunning,
+                      )
+                      if (isRunning) {
+                          liveProgress[hash] = info
+                      } else {
+                          liveProgress.remove(hash)
+                      }
+                      badgeMemo[hash] = info
+                      AiBatchBridge.notifyCacheChanged()
+                  }
+              }
+
+              fun updateLiveProgress(
+                  uri: Uri,
+                  cueCount: Int,
+                  translatedCount: Int,
+                  progressPercent: Int,
+                  isRunning: Boolean,
+              ) {
+                  val hash = hashOf(uri)
+                  val info = AiCacheBadgeInfo(
+                      cueCount = cueCount,
+                      translatedCount = translatedCount,
+                      progressPercent = progressPercent.coerceIn(0, 100),
+                      isRunning = isRunning,
+                  )
+                  if (isRunning) {
+                      liveProgress[hash] = info
+                  } else {
+                      liveProgress.remove(hash)
+                      if (cueCount > 0) badgeMemo[hash] = info
+                  }
+                  AiBatchBridge.notifyCacheChanged()
+              }
+
+              fun badgeFor(context: Context, uri: Uri): AiCacheBadgeInfo? {
+                  val hash = hashOf(uri)
+                  liveProgress[hash]?.let { return it }
+                  badgeMemo[hash]?.let { return it }
+                  val meta = metaFileFor(context, hash)
+                  if (meta.exists()) {
+                      val props = Properties()
+                      runCatching { meta.inputStream().use { props.load(it) } }
+                      val count = props.getProperty("cueCount")?.toIntOrNull() ?: 0
+                      if (count > 0) {
+                          val tr = props.getProperty("translatedCount")?.toIntOrNull() ?: 0
+                          val complete = props.getProperty("complete")?.toBoolean() ?: false
+                          val pct = if (complete) 100 else (props.getProperty("progress")?.toIntOrNull() ?: 50)
+                          val info = AiCacheBadgeInfo(count, tr, pct, false)
+                          badgeMemo[hash] = info
+                          return info
+                      }
+                  }
+                  val loaded = read(context, uri)
+                  if (loaded.isNotEmpty()) {
+                      val tr = loaded.count { !it.translatedText.isNullOrBlank() }
+                      val info = AiCacheBadgeInfo(loaded.size, tr, 100, false)
+                      badgeMemo[hash] = info
+                      return info
+                  }
+                  return null
+              }
+
+              fun listCachedSubtitles(context: Context): List<SubxCachedItem> = runCatching {
+                  val dir = persistentDir(context)
+                  val files = dir.listFiles { f -> f.isFile && f.extension == "srt" && f.length() > 10L }.orEmpty()
+                  files.mapNotNull { srt ->
+                      val hash = srt.nameWithoutExtension
+                      val meta = metaFileFor(context, hash)
+                      val props = Properties()
+                      if (meta.exists()) runCatching { meta.inputStream().use { props.load(it) } }
+                      val loaded by lazy { runCatching { SrtCacheManager.loadFromSrt(srt) }.getOrDefault(emptyList()) }
+                      val cueCount = props.getProperty("cueCount")?.toIntOrNull() ?: loaded.size
+                      if (cueCount <= 0) return@mapNotNull null
+                      val trCount = props.getProperty("translatedCount")?.toIntOrNull()
+                          ?: loaded.count { !it.translatedText.isNullOrBlank() }
+                      val complete = props.getProperty("complete")?.toBoolean() ?: true
+                      val pct = if (complete) 100 else (props.getProperty("progress")?.toIntOrNull() ?: 50)
+                      val mediaName = props.getProperty("mediaName")?.takeIf { it.isNotBlank() } ?: "video_$hash.mp4"
+                      val genName = "generated_${mediaName}.[senseVoiceZhEnJaKoYueInt8].th.srt"
+                      SubxCachedItem(
+                          hash = hash,
+                          uriString = props.getProperty("uri").orEmpty(),
+                          mediaName = mediaName,
+                          generatedFileName = genName,
+                          sizeBytes = srt.length(),
+                          updatedAtMs = props.getProperty("updatedAt")?.toLongOrNull() ?: srt.lastModified(),
+                          cueCount = cueCount,
+                          translatedCount = trCount,
+                          progressPercent = pct,
+                          isComplete = complete,
+                          srtFile = srt,
+                      )
+                  }.sortedByDescending { it.updatedAtMs }
+              }.getOrDefault(emptyList())
+
+              fun invalidate(context: Context, uri: Uri) {
+                  deleteByHash(context, hashOf(uri))
+              }
+
+              fun deleteByHash(context: Context, hash: String) {
+                  liveProgress.remove(hash)
+                  badgeMemo.remove(hash)
+                  runCatching {
+                      File(persistentDir(context), "$hash.srt").delete()
+                      metaFileFor(context, hash).delete()
+                      File(legacyDir(context), "$hash.srt").delete()
+                  }
+                  AiBatchBridge.notifyCacheChanged()
+              }
+
+              fun exportFormatted(
+                  context: Context,
+                  uri: Uri?,
+                  cues: List<SubtitleCue>,
+                  format: String,
+              ): Triple<Boolean, String, Long> {
+                  if (cues.isEmpty()) return Triple(false, "ยังไม่มีซับไตเติลให้ส่งออก", 0L)
+                  val mediaName = if (uri != null) resolveMediaDisplayName(context, uri) else "media"
+                  val stamp = System.currentTimeMillis() / 1000L
+                  val ext = format.lowercase(Locale.US)
+                  val fileName = "generated_${mediaName}.[senseVoiceZhEnJaKoYueInt8].th_${stamp}.$ext"
+                  val mime = when (ext) {
+                      "vtt" -> "text/vtt"
+                      "txt" -> "text/plain"
+                      "pdf" -> "application/pdf"
+                      else -> "application/x-subrip"
+                  }
+                  val bytes: ByteArray = when (ext) {
+                      "vtt" -> buildVtt(cues).toByteArray(Charsets.UTF_8)
+                      "txt" -> buildTxt(cues).toByteArray(Charsets.UTF_8)
+                      "pdf" -> buildPdfBytes(mediaName, cues)
+                      else -> buildSrt(cues).toByteArray(Charsets.UTF_8)
+                  }
+                  val (ok, path) = writePublicExport(context, fileName, mime, bytes)
+                  return Triple(ok, path, bytes.size.toLong())
+              }
+
+              private fun writePublicExport(
+                  context: Context,
+                  fileName: String,
+                  mime: String,
+                  bytes: ByteArray,
+              ): Pair<Boolean, String> = runCatching {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      val relPath = "${Environment.DIRECTORY_DOCUMENTS}/SubXPlayer/Exports"
+                      val values = ContentValues().apply {
+                          put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                          put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                          put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+                      }
+                      val resolver = context.contentResolver
+                      val dest = resolver.insert(MediaStore.Files.getContentUri("external"), values)
+                          ?: error("Cannot create file in Documents")
+                      resolver.openOutputStream(dest)?.use { it.write(bytes) }
+                      true to "/storage/emulated/0/$relPath/$fileName"
+                  } else {
+                      @Suppress("DEPRECATION")
+                      val dir = File(
+                          Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                          "SubXPlayer/Exports",
+                      ).apply { mkdirs() }
+                      val out = File(dir, fileName)
+                      out.writeBytes(bytes)
+                      true to out.absolutePath
+                  }
+              }.getOrElse {
+                  runCatching {
+                      @Suppress("DEPRECATION")
+                      val dl = File(
+                          Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                          "SubXPlayer/Exports",
+                      ).apply { mkdirs() }
+                      val out = File(dl, fileName)
+                      out.writeBytes(bytes)
+                      true to out.absolutePath
+                  }.getOrElse { err ->
+                      false to "Export failed: ${err.localizedMessage ?: "unknown"}"
+                  }
+              }
+
+              private fun buildSrt(cues: List<SubtitleCue>): String = buildString {
+                  cues.sortedBy { it.startMs }.forEachIndexed { idx, c ->
+                      val body = listOfNotNull(
+                          c.translatedText?.trim()?.takeIf { it.isNotEmpty() },
+                          c.sourceText.trim().takeIf { it.isNotEmpty() },
+                      ).joinToString("\n")
+                      if (body.isNotEmpty()) {
+                          append(idx + 1).append('\n')
+                          append(tsSrt(c.startMs)).append(" --> ").append(tsSrt(c.endMs.coerceAtLeast(c.startMs + 400L))).append('\n')
+                          append(body).append("\n\n")
+                      }
+                  }
+              }
+
+              private fun buildVtt(cues: List<SubtitleCue>): String = buildString {
+                  append("WEBVTT\n\n")
+                  cues.sortedBy { it.startMs }.forEach { c ->
+                      val body = listOfNotNull(
+                          c.translatedText?.trim()?.takeIf { it.isNotEmpty() },
+                          c.sourceText.trim().takeIf { it.isNotEmpty() },
+                      ).joinToString("\n")
+                      if (body.isNotEmpty()) {
+                          append(tsVtt(c.startMs)).append(" --> ").append(tsVtt(c.endMs.coerceAtLeast(c.startMs + 400L))).append('\n')
+                          append(body).append("\n\n")
+                      }
+                  }
+              }
+
+              private fun buildTxt(cues: List<SubtitleCue>): String = buildString {
+                  cues.sortedBy { it.startMs }.forEach { c ->
+                      val th = c.translatedText?.trim().orEmpty()
+                      val src = c.sourceText.trim()
+                      if (th.isNotEmpty()) append(th).append('\n')
+                      if (src.isNotEmpty()) append(src).append('\n')
+                      append('\n')
+                  }
+              }
+
+              private fun buildPdfBytes(title: String, cues: List<SubtitleCue>): ByteArray {
+                  val doc = PdfDocument()
+                  val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f }
+                  val pageWidth = 595
+                  val pageHeight = 842
+                  var pageNum = 1
+                  var page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                  var y = 44f
+                  page.canvas.drawText("Subtitles: $title", 36f, y, paint)
+                  y += 22f
+                  for (c in cues.sortedBy { it.startMs }) {
+                      val line = "[${tsSrt(c.startMs).substringBefore(',')}] ${c.translatedText ?: c.sourceText}"
+                      if (y > pageHeight - 44f) {
+                          doc.finishPage(page)
+                          pageNum += 1
+                          page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                          y = 44f
+                      }
+                      page.canvas.drawText(line.take(90), 36f, y, paint)
+                      y += 16f
+                  }
+                  doc.finishPage(page)
+                  val bos = ByteArrayOutputStream()
+                  doc.writeTo(bos)
+                  doc.close()
+                  return bos.toByteArray()
+              }
+
+              private fun tsSrt(ms: Long): String {
+                  val s = ms.coerceAtLeast(0L)
+                  return String.format(
+                      Locale.US,
+                      "%02d:%02d:%02d,%03d",
+                      s / 3_600_000L,
+                      (s % 3_600_000L) / 60_000L,
+                      (s % 60_000L) / 1_000L,
+                      s % 1_000L,
+                  )
+              }
+
+              private fun tsVtt(ms: Long): String = tsSrt(ms).replace(',', '.')
+
+              fun resolveMediaDisplayName(context: Context, uri: Uri): String {
+                  if (uri.scheme == "content") {
+                      runCatching {
+                          context.contentResolver.query(
+                              uri,
+                              arrayOf(OpenableColumns.DISPLAY_NAME),
+                              null,
+                              null,
+                              null,
+                          )?.use { c ->
+                              if (c.moveToFirst()) {
+                                  val name = c.getString(0)
+                                  if (!name.isNullOrBlank()) return sanitizeName(name)
+                              }
+                          }
+                      }
+                  }
+                  val seg = uri.lastPathSegment?.substringAfterLast('/').orEmpty()
+                  return sanitizeName(seg.ifBlank { "video" })
+              }
+
+              private fun sanitizeName(raw: String): String =
+                  raw.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "video" }
+
+              fun hashOf(uri: Uri): String {
+                  val normalized = if (uri.scheme == "http" || uri.scheme == "https") {
+                      uri.buildUpon().clearQuery().fragment(null).build().toString()
+                  } else {
+                      uri.toString()
+                  }
+                  return MessageDigest.getInstance("SHA-256")
+                      .digest(normalized.toByteArray())
+                      .joinToString("") { "%02x".format(it) }
+                      .take(HASH_LENGTH)
+              }
+          }
+          '''
+          )
+
+          # 3. HybridGroqTranslator.kt
+          write_file(
+              "app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/data/translation/HybridGroqTranslator.kt",
+              r'''package dev.anilbeesetti.nextplayer.aisubs.data.translation
+
+          import dev.anilbeesetti.nextplayer.aisubs.data.settings.ApiKeySettingsStore
+          import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
+          import java.util.concurrent.ConcurrentHashMap
+          import java.util.concurrent.TimeUnit
+          import java.util.concurrent.atomic.AtomicInteger
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.withContext
+          import kotlinx.serialization.json.Json
+          import kotlinx.serialization.json.buildJsonArray
+          import kotlinx.serialization.json.buildJsonObject
+          import kotlinx.serialization.json.contentOrNull
+          import kotlinx.serialization.json.jsonArray
+          import kotlinx.serialization.json.jsonObject
+          import kotlinx.serialization.json.jsonPrimitive
+          import kotlinx.serialization.json.put
+          import kotlinx.serialization.json.putJsonObject
+          import okhttp3.MediaType.Companion.toMediaType
+          import okhttp3.OkHttpClient
+          import okhttp3.Request
+          import okhttp3.RequestBody.Companion.toRequestBody
+
+          fun interface LocalOfflineTranslator {
+              suspend fun translateLine(sourceText: String): String?
+          }
+
+          class HybridGroqTranslator(
+              private val settingsStore: ApiKeySettingsStore,
+              private val offlineTranslator: LocalOfflineTranslator? = null,
+          ) {
+              private val json = Json { ignoreUnknownKeys = true }
+              private val mediaType = "application/json; charset=utf-8".toMediaType()
+              private val client = OkHttpClient.Builder()
+                  .connectTimeout(10, TimeUnit.SECONDS)
+                  .readTimeout(22, TimeUnit.SECONDS)
+                  .build()
+
+              @Volatile var lastHttpCode: Int = 0
+                  private set
+
+              private val groqRoundRobin = AtomicInteger(0)
+              private val fallbackRoundRobin = AtomicInteger(0)
+              private val keyCooldownUntilMs = ConcurrentHashMap<String, Long>()
+
+              private companion object {
+                  const val MAX_RETRIES = 2
+                  const val RETRY_BASE_DELAY_MS = 450L
+                  val THINK_REGEX = Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE)
+              }
+
+              private val refusalMarkers = listOf(
+                  "cannot fulfill",
+                  "cannot translate",
+                  "i cannot",
+                  "as an ai",
+                  "inappropriate",
+                  "explicit content",
+                  "ขออภัย",
+                  "ไม่สามารถแปล",
+              )
+
+              suspend fun translateBatchWithFallback(
+                  batch: List<SubtitleCue>,
+                  previousContextLines: List<String> = emptyList(),
+              ): Map<Int, String> = withContext(Dispatchers.IO) {
+                  if (batch.isEmpty()) return@withContext emptyMap()
+                  val result = mutableMapOf<Int, String>()
+
+                  val groqKeys = settingsStore.getParsedGroqKeys()
+                  if (groqKeys.isNotEmpty()) {
+                      val model = settingsStore.getGroqModel()
+                      val disableThink = model.contains("qwen", ignoreCase = true)
+                      val groqOut = callWithKeyRotation(
+                          keys = groqKeys,
+                          counter = groqRoundRobin,
+                          url = "https://api.groq.com/openai/v1/chat/completions",
+                          model = model,
+                          disableGroqReasoning = disableThink,
+                          cues = batch,
+                          contextLines = previousContextLines,
+                      )
+                      result.putAll(groqOut)
+
+                      if (groqOut.isNotEmpty() && groqOut.size < batch.size) {
+                          for (single in batch.filter { !result.containsKey(it.id) }) {
+                              val singleOut = callWithKeyRotation(
+                                  keys = groqKeys,
+                                  counter = groqRoundRobin,
+                                  url = "https://api.groq.com/openai/v1/chat/completions",
+                                  model = model,
+                                  disableGroqReasoning = disableThink,
+                                  cues = listOf(single),
+                                  contextLines = previousContextLines,
+                              )
+                              result.putAll(singleOut)
+                          }
+                      }
+                  }
+
+                  val missingAfterGroq = batch.filter { !result.containsKey(it.id) }
+                  if (missingAfterGroq.isEmpty()) return@withContext result
+
+                  val fb = settingsStore.getFallbackConfig()
+                  if (fb.apiKeys.isNotEmpty() && fb.modelId.isNotBlank()) {
+                      val fbOut = callWithKeyRotation(
+                          keys = fb.apiKeys,
+                          counter = fallbackRoundRobin,
+                          url = fb.endpointUrl,
+                          model = fb.modelId,
+                          disableGroqReasoning = false,
+                          cues = missingAfterGroq,
+                          contextLines = previousContextLines,
+                      )
+                      result.putAll(fbOut)
+                  }
+
+                  val stillMissing = batch.filter { !result.containsKey(it.id) }
+                  if (stillMissing.isNotEmpty() && offlineTranslator != null) {
+                      for (cue in stillMissing) {
+                          offlineTranslator.translateLine(cue.sourceText)
+                              ?.takeIf { it.isNotBlank() }
+                              ?.let { result[cue.id] = it }
+                      }
+                  }
+                  result
+              }
+
+              suspend fun testConnection(): String = withContext(Dispatchers.IO) {
+                  val sample = listOf(SubtitleCue(0, 0L, 1000L, "こんにちは"))
+                  val lines = mutableListOf<String>()
+                  val groqKeys = settingsStore.getParsedGroqKeys()
+                  if (groqKeys.isEmpty()) {
+                      lines += "Groq: ยังไม่ได้ใส่ key"
+                  } else {
+                      val model = settingsStore.getGroqModel()
+                      val (code, out) = executeSingleRequest(
+                          "https://api.groq.com/openai/v1/chat/completions",
+                          groqKeys.first(),
+                          model,
+                          model.contains("qwen", ignoreCase = true),
+                          sample,
+                          emptyList(),
+                      )
+                      lines += "Groq ($model): " +
+                          if (out.isNotEmpty()) "OK → ${out.values.first()}" else "ล้มเหลว HTTP $code"
+                  }
+                  val fb = settingsStore.getFallbackConfig()
+                  if (fb.apiKeys.isEmpty() || fb.modelId.isBlank()) {
+                      lines += "Fallback: ยังไม่ได้ตั้งค่า"
+                  } else {
+                      val (code, out) = executeSingleRequest(
+                          fb.endpointUrl,
+                          fb.apiKeys.first(),
+                          fb.modelId,
+                          false,
+                          sample,
+                          emptyList(),
+                      )
+                      lines += "Fallback (${fb.modelId}): " +
+                          if (out.isNotEmpty()) "OK → ${out.values.first()}" else "ล้มเหลว HTTP $code"
+                  }
+                  lines.joinToString("\n")
+              }
+
+              private suspend fun callWithKeyRotation(
+                  keys: List<String>,
+                  counter: AtomicInteger,
+                  url: String,
+                  model: String,
+                  disableGroqReasoning: Boolean,
+                  cues: List<SubtitleCue>,
+                  contextLines: List<String>,
+              ): Map<Int, String> {
+                  val now = System.currentTimeMillis()
+                  if (keyCooldownUntilMs.size > 16) keyCooldownUntilMs.entries.removeIf { it.value < now }
+                  val total = keys.size
+                  val startIdx = (counter.getAndIncrement() and Int.MAX_VALUE) % total
+
+                  for (attempt in 0 until total) {
+                      val key = keys[(startIdx + attempt) % total]
+                      val cooldownUntil = keyCooldownUntilMs[key] ?: 0L
+                      if (now < cooldownUntil && total > 1) continue
+
+                      val (httpCode, parsedMap) = executeWithRetry(
+                          url,
+                          key,
+                          model,
+                          disableGroqReasoning,
+                          cues,
+                          contextLines,
+                      )
+                      lastHttpCode = httpCode
+                      if (httpCode == 429) {
+                          keyCooldownUntilMs[key] = System.currentTimeMillis() + 25_000L
+                          if (total == 1) {
+                              delay(2_200L)
+                              val retry = executeSingleRequest(url, key, model, disableGroqReasoning, cues, contextLines)
+                              lastHttpCode = retry.first
+                              if (retry.second.isNotEmpty()) return retry.second
+                          }
+                          continue
+                      }
+                      if (parsedMap.isNotEmpty()) return parsedMap
+                  }
+                  return emptyMap()
+              }
+
+              private suspend fun executeWithRetry(
+                  url: String,
+                  key: String,
+                  model: String,
+                  disableGroqReasoning: Boolean,
+                  cues: List<SubtitleCue>,
+                  contextLines: List<String>,
+              ): Pair<Int, Map<Int, String>> {
+                  var backoffMs = RETRY_BASE_DELAY_MS
+                  var result = executeSingleRequest(url, key, model, disableGroqReasoning, cues, contextLines)
+                  if (result.first == 400 && disableGroqReasoning) {
+                      result = executeSingleRequest(url, key, model, false, cues, contextLines)
+                  }
+                  repeat(MAX_RETRIES) {
+                      val transient = result.first == -1 || result.first >= 500
+                      if (!transient || result.second.isNotEmpty()) return result
+                      delay(backoffMs)
+                      backoffMs *= 2
+                      result = executeSingleRequest(url, key, model, disableGroqReasoning, cues, contextLines)
+                  }
+                  return result
+              }
+
+              private fun extractCleanJson(raw: String): String {
+                  val stripped = raw.replace(THINK_REGEX, "").trim()
+                  val s = stripped.indexOf('{')
+                  val e = stripped.lastIndexOf('}')
+                  return if (s >= 0 && e > s) stripped.substring(s, e + 1) else stripped
+              }
+
+              private fun executeSingleRequest(
+                  url: String,
+                  key: String,
+                  model: String,
+                  disableGroqReasoning: Boolean,
+                  cues: List<SubtitleCue>,
+                  contextLines: List<String>,
+              ): Pair<Int, Map<Int, String>> = runCatching {
+                  val inputObj = buildJsonObject {
+                      cues.forEach { put(it.id.toString(), it.sourceText) }
+                  }.toString()
+                  val ctx = if (contextLines.isNotEmpty()) {
+                      "Context:\n" + contextLines.takeLast(4).joinToString("\n") + "\n\n"
+                  } else {
+                      ""
+                  }
+                  val sysPrompt = settingsStore.getCustomPrompt() +
+                      "\nReturn ONLY a JSON object with identical keys mapped to natural spoken Thai translations."
+
+                  val bodyJson = buildJsonObject {
+                      put("model", model)
+                      if (disableGroqReasoning) put("reasoning_effort", "none")
+                      put("temperature", 0.35)
+                      put("top_p", 0.85)
+                      put("max_completion_tokens", 1536)
+                      putJsonObject("response_format") { put("type", "json_object") }
+                      put(
+                          "messages",
+                          buildJsonArray {
+                              add(buildJsonObject {
+                                  put("role", "system")
+                                  put("content", sysPrompt)
+                              })
+                              add(buildJsonObject {
+                                  put("role", "user")
+                                  put("content", ctx + inputObj)
+                              })
+                          },
+                      )
+                  }.toString()
+
+                  val req = Request.Builder()
+                      .url(url)
+                      .addHeader("Authorization", "Bearer $key")
+                      .post(bodyJson.toRequestBody(mediaType))
+                      .build()
+
+                  client.newCall(req).execute().use { resp ->
+                      val code = resp.code
+                      if (!resp.isSuccessful) return Pair(code, emptyMap())
+                      val raw = resp.body?.string() ?: return Pair(code, emptyMap())
+                      val content = json.parseToJsonElement(raw).jsonObject["choices"]
+                          ?.jsonArray?.firstOrNull()?.jsonObject?.get("message")
+                          ?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
+                          ?: return Pair(code, emptyMap())
+
+                      val parsed = json.parseToJsonElement(extractCleanJson(content)).jsonObject
+                      val ordered = parsed.values.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
+                      val valid = buildMap {
+                          cues.forEachIndexed { idx, c ->
+                              val direct = parsed[c.id.toString()]?.jsonPrimitive?.contentOrNull?.trim()
+                              val v = direct ?: if (ordered.size == cues.size) ordered[idx] else null
+                              if (!v.isNullOrBlank() && refusalMarkers.none { v.lowercase().contains(it) }) {
+                                  put(c.id, v)
+                              }
+                          }
+                      }
+                      Pair(code, valid)
+                  }
+              }.getOrDefault(Pair(-1, emptyMap()))
+          }
+          '''
+          )
+
+          # 4. SenseVoicePipeline.kt
+          write_file(
+              "app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/asr/SenseVoicePipeline.kt",
+              r'''package dev.anilbeesetti.nextplayer.aisubs.asr
+
+          import android.content.Context
+          import android.media.MediaMetadataRetriever
+          import android.net.Uri
+          import com.k2fsa.sherpa.onnx.FeatureConfig
+          import com.k2fsa.sherpa.onnx.OfflineModelConfig
+          import com.k2fsa.sherpa.onnx.OfflineRecognizer
+          import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+          import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
+          import dev.anilbeesetti.nextplayer.aisubs.data.translation.HybridGroqTranslator
+          import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheRepository
+          import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
+          import java.io.File
+          import kotlin.math.abs
+          import kotlinx.coroutines.CoroutineScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.Job
+          import kotlinx.coroutines.NonCancellable
+          import kotlinx.coroutines.channels.Channel
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import kotlinx.coroutines.flow.collect
+          import kotlinx.coroutines.flow.update
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import kotlinx.coroutines.withTimeoutOrNull
+
+          private const val MAX_TRANSLATE_BATCH = 6
+          private const val SRT_SAVE_INTERVAL_MS = 4_000L
+          private val SENSE_TAGS = Regex("<\\|[^|]+\\|>")
+
+          class SenseVoicePipeline(
+              private val context: Context,
+              private val modelDir: File,
+              private val translator: HybridGroqTranslator,
+              private val scope: CoroutineScope,
+          ) {
+              private val extractor = Mp4PcmLookAheadExtractor(
+                  context,
+                  maxLookAheadMs = 60_000L,
+              )
+              private var recognizer: OfflineRecognizer? = null
+              private var activeJob: Job? = null
+              private var lastSaveMs = 0L
+              private var currentUri: Uri? = null
+
+              @Volatile
+              private var totalDurationMs: Long = 0L
+
+              private val _cues = MutableStateFlow<List<SubtitleCue>>(emptyList())
+              val cues: StateFlow<List<SubtitleCue>> = _cues.asStateFlow()
+
+              private val _statusText = MutableStateFlow("Ready")
+              val statusText: StateFlow<String> = _statusText.asStateFlow()
+
+              private val _progressPercent = MutableStateFlow(0)
+              val progressPercent: StateFlow<Int> = _progressPercent.asStateFlow()
+
+              private val _livePreviewLine = MutableStateFlow("")
+              val livePreviewLine: StateFlow<String> = _livePreviewLine.asStateFlow()
+
+              init {
+                  reloadModelIfAvailable()
+              }
+
+              fun updateKnownDuration(durationMs: Long) {
+                  if (durationMs > 0L) totalDurationMs = durationMs
+              }
+
+              @Synchronized
+              fun isModelReady(): Boolean = recognizer != null
+
+              @Synchronized
+              fun reloadModelIfAvailable(): Boolean {
+                  val modelFile = File(modelDir, "model.int8.onnx")
+                  val tokensFile = File(modelDir, "tokens.txt")
+                  if (!modelFile.exists() || !tokensFile.exists() || modelFile.length() < 100_000_000L) {
+                      _statusText.value = "SenseVoice model required"
+                      return false
+                  }
+                  return runCatching {
+                      recognizer?.release()
+                      val senseConfig = OfflineSenseVoiceModelConfig(
+                          model = modelFile.absolutePath,
+                          language = "auto",
+                          useInverseTextNormalization = true,
+                      )
+                      val modelConfig = OfflineModelConfig(
+                          senseVoice = senseConfig,
+                          tokens = tokensFile.absolutePath,
+                          numThreads = 4,
+                          debug = false,
+                          provider = "cpu",
+                      )
+                      recognizer = OfflineRecognizer(
+                          assetManager = null,
+                          config = OfflineRecognizerConfig(
+                              featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                              modelConfig = modelConfig,
+                          ),
+                      )
+                      _statusText.value = "Ready"
+                      true
+                  }.getOrElse {
+                      _statusText.value = "Model load failed"
+                      false
+                  }
+              }
+
+              fun startOrSeek(
+                  videoUri: Uri,
+                  startPosMs: Long,
+                  srtCacheFile: File,
+                  positionProvider: () -> Long,
+              ) {
+                  flushCacheSync()
+                  activeJob?.cancel()
+                  currentUri = videoUri
+                  lastSaveMs = 0L
+
+                  val cached = SrtCacheRepository.read(context, videoUri)
+                  val badge = SrtCacheRepository.badgeFor(context, videoUri)
+                  if (_cues.value.isEmpty() && cached.isNotEmpty()) {
+                      _cues.value = cached
+                      val pct = badge?.progressPercent ?: 100
+                      _progressPercent.value = pct
+                      _statusText.value = if (pct >= 100) "Loaded (${cached.size})" else "Cached $pct%"
+                      if (badge?.isComplete == true && cached.all { !it.translatedText.isNullOrBlank() }) {
+                          return
+                      }
+                  }
+
+                  if (recognizer == null && !reloadModelIfAvailable()) {
+                      _statusText.value = "Download SenseVoice in Settings"
+                      return
+                  }
+
+                  activeJob = scope.launch(Dispatchers.Default) {
+                      val dur = probeDurationMs(videoUri).coerceAtLeast(totalDurationMs)
+                      if (dur > 0L) totalDurationMs = dur
+                      var streamCompleted = false
+                      var firstBatchSaved = false
+
+                      val translateChannel = Channel<SubtitleCue>(Channel.UNLIMITED)
+                      val translateJob = launch(Dispatchers.IO) {
+                          val history = ArrayDeque<String>(6)
+                          while (true) {
+                              val first = translateChannel.receiveCatching().getOrNull() ?: break
+                              val batch = mutableListOf(first)
+                              withTimeoutOrNull(750L) {
+                                  while (batch.size < MAX_TRANSLATE_BATCH) {
+                                      val next = translateChannel.receiveCatching().getOrNull() ?: break
+                                      batch.add(next)
+                                  }
+                              }
+                              flushBatch(
+                                  videoUri = videoUri,
+                                  batch = batch.toList(),
+                                  history = history,
+                                  forceSave = !firstBatchSaved,
+                              )
+                              firstBatchSaved = true
+                          }
+                      }
+
+                      if (_cues.value.isEmpty()) {
+                          _progressPercent.value = 1
+                          _statusText.value = "Analyzing audio..."
+                      }
+
+                      _cues.value.filter { it.translatedText.isNullOrBlank() }.forEach {
+                          translateChannel.trySend(it)
+                      }
+
+                      try {
+                          extractor.extractSpeechSegments(
+                              videoUri,
+                              startPosMs,
+                              positionProvider,
+                          ).collect { seg ->
+                              val rec = recognizer ?: return@collect
+                              if (totalDurationMs > 0L) {
+                                  val pct = ((seg.endMs * 100L) / totalDurationMs).toInt().coerceIn(1, 99)
+                                  if (pct > _progressPercent.value) _progressPercent.value = pct
+                              }
+
+                              val covered = _cues.value.any {
+                                  abs(it.startMs - seg.startMs) < 600L && !it.translatedText.isNullOrBlank()
+                              }
+                              if (covered) return@collect
+
+                              val stream = rec.createStream()
+                              val raw = try {
+                                  stream.acceptWaveform(seg.pcm16kMono, 16000)
+                                  rec.decode(stream)
+                                  rec.getResult(stream).text
+                              } finally {
+                                  stream.release()
+                              }
+                              val cleanText = raw.replace(SENSE_TAGS, "").trim()
+                              if (cleanText.isNotEmpty()) {
+                                  _livePreviewLine.value = cleanText
+                                  _statusText.value = "Recognizing speech..."
+                                  val cue = SubtitleCue(
+                                      seg.startMs.toInt(),
+                                      seg.startMs,
+                                      seg.endMs,
+                                      cleanText,
+                                  )
+                                  upsertCue(cue)
+                                  translateChannel.trySend(cue)
+                                  val listNow = _cues.value
+                                  SrtCacheRepository.updateLiveProgress(
+                                      uri = videoUri,
+                                      cueCount = listNow.size,
+                                      translatedCount = listNow.count { !it.translatedText.isNullOrBlank() },
+                                      progressPercent = _progressPercent.value.coerceAtLeast(1),
+                                      isRunning = true,
+                                  )
+                              }
+                          }
+                          streamCompleted = true
+                      } finally {
+                          translateChannel.close()
+                          withContext(NonCancellable) {
+                              runCatching { translateJob.join() }
+                              val finalCues = _cues.value
+                              if (finalCues.isNotEmpty()) {
+                                  val donePct = if (streamCompleted) 100 else _progressPercent.value.coerceIn(1, 99)
+                                  if (streamCompleted) {
+                                      _progressPercent.value = 100
+                                      _statusText.value = "Subtitle generation complete"
+                                      _livePreviewLine.value = ""
+                                  }
+                                  SrtCacheRepository.writeWithProgress(
+                                      context = context,
+                                      uri = videoUri,
+                                      cues = finalCues,
+                                      progressPercent = donePct,
+                                      isComplete = streamCompleted,
+                                      isRunning = false,
+                                  )
+                              }
+                          }
+                      }
+                  }
+              }
+
+              suspend fun awaitFinish() {
+                  activeJob?.join()
+              }
+
+              fun resetForNewVideo() {
+                  flushCacheSync()
+                  activeJob?.cancel()
+                  currentUri = null
+                  totalDurationMs = 0L
+                  _cues.value = emptyList()
+                  _progressPercent.value = 0
+                  _livePreviewLine.value = ""
+              }
+
+              private fun flushCacheSync() {
+                  val u = currentUri ?: return
+                  val snapshot = _cues.value
+                  if (snapshot.isNotEmpty()) {
+                      SrtCacheRepository.writeWithProgress(
+                          context = context,
+                          uri = u,
+                          cues = snapshot,
+                          progressPercent = _progressPercent.value.coerceIn(1, 100),
+                          isComplete = _progressPercent.value >= 100,
+                          isRunning = false,
+                      )
+                  }
+              }
+
+              private suspend fun flushBatch(
+                  videoUri: Uri,
+                  batch: List<SubtitleCue>,
+                  history: ArrayDeque<String>,
+                  forceSave: Boolean,
+              ) {
+                  _statusText.value = "Translation in progress"
+                  val translatedMap = translator.translateBatchWithFallback(batch, history.toList())
+                  _cues.update { list ->
+                      list.map { c -> translatedMap[c.id]?.let { t -> c.copy(translatedText = t) } ?: c }
+                  }
+                  batch.forEach { c ->
+                      val tr = translatedMap[c.id]
+                      if (!tr.isNullOrBlank()) _livePreviewLine.value = tr
+                      if (history.size >= 4) history.removeFirst()
+                      history.addLast("${c.sourceText} -> ${tr ?: ""}")
+                  }
+                  val now = System.currentTimeMillis()
+                  val curList = _cues.value
+                  if (forceSave || now - lastSaveMs >= SRT_SAVE_INTERVAL_MS) {
+                      lastSaveMs = now
+                      SrtCacheRepository.writeWithProgress(
+                          context = context,
+                          uri = videoUri,
+                          cues = curList,
+                          progressPercent = _progressPercent.value.coerceIn(1, 99),
+                          isComplete = false,
+                          isRunning = true,
+                      )
+                  }
+              }
+
+              private fun probeDurationMs(uri: Uri): Long = runCatching {
+                  val mmr = MediaMetadataRetriever()
+                  try {
+                      mmr.setDataSource(context, uri)
+                      mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                  } finally {
+                      runCatching { mmr.release() }
+                  }
+              }.getOrDefault(0L)
+
+              private fun upsertCue(cue: SubtitleCue) {
+                  _cues.update { cur -> (cur.filterNot { it.id == cue.id } + cue).sortedBy { it.startMs } }
+              }
+
+              @Synchronized
+              fun release() {
+                  flushCacheSync()
+                  activeJob?.cancel()
+                  recognizer?.release()
+                  recognizer = null
+              }
+          }
+          '''
+          )
+
+          # 5. Patch Mp4PcmLookAheadExtractor.kt for whispered CJK lines
+          ext_path = Path("app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/asr/Mp4PcmLookAheadExtractor.kt")
+          if ext_path.exists():
+              ext_src = ext_path.read_text(encoding="utf-8")
+              ext_src = ext_src.replace("0.012f", "0.0045f").replace("0.015f", "0.005f")
+              ext_path.write_text(ext_src, encoding="utf-8")
+
+          # 6. AiSubtitleHook.kt
+          write_file(
+              "feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ai/AiSubtitleHook.kt",
+              r'''package dev.anilbeesetti.nextplayer.feature.player.ai
+
+          import android.net.Uri
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+
+          data class AiCue(
+              val startMs: Long,
+              val endMs: Long,
+              val sourceText: String,
+              val translatedText: String?,
+          )
+
+          data class AiCachedSubUi(
+              val hash: String,
+              val mediaName: String,
+              val generatedFileName: String,
+              val sizeLabel: String,
+              val cueCount: Int,
+              val isLoaded: Boolean,
+          )
+
+          data class AiKeySettings(
+              val groqKeys: String,
+              val groqModel: String,
+              val fallbackKeys: String,
+              val fallbackModel: String,
+              val fallbackUrl: String,
+              val customPrompt: String,
+              val contextPreset: String = "GENERAL_MEDIA",
+              val glossary: String = "",
+              val extraPrompt: String = "",
+          )
+
+          data class AiDisplaySettings(
+              val showSource: Boolean = true,
+              val showTranslated: Boolean = true,
+              val sourceSizeSp: Float = 14f,
+              val translatedSizeSp: Float = 18f,
+              val backgroundAlpha: Float = 0.0f,
+              val bottomPaddingDp: Float = 48f,
+              val delayMs: Long = 0L,
+              val bold: Boolean = true,
+              val sourceOnTop: Boolean = false,
+              val outlineMode: Boolean = true,
+              val posXFraction: Float = 0.5f,
+              val posYFraction: Float = 0.84f,
+              val boxWidthFraction: Float = 0.84f,
+              val fontScale: Float = 1.0f,
+          )
+
+          const val DEFAULT_AI_PROMPT: String =
+              "You are an expert subtitle localizer specializing in Japanese and Chinese mature (18+) dramas and films into natural spoken Thai. " +
+                  "Infer omitted subjects, preserve authentic intimacy and emotional tone without censoring or sanitizing, and output ONLY translated Thai lines."
+
+          val AI_CONTEXT_PRESETS: Map<String, Pair<String, String>> = linkedMapOf(
+              "GENERAL_MEDIA" to ("ญี่ปุ่น/จีน 18+ ธรรมชาติ (แนะนำ)" to DEFAULT_AI_PROMPT),
+              "ANIME_SLANG" to (
+                  "อนิเมะ" to
+                      "Translate each subtitle JSON value into lively, casual Thai suited to anime dialogue without omitting or censoring."
+                  ),
+              "TECHNICAL_DOCUMENTARY" to (
+                  "สารคดี/ไอที" to
+                      "Translate each subtitle JSON value into precise, neutral Thai suited to documentaries and technical talks."
+                  ),
+              "NATURAL_SPOKEN" to (
+                  "ภาษาพูดธรรมชาติ" to
+                      "Translate each subtitle JSON value into natural, colloquial spoken Thai, faithful to tone and intent."
+                  ),
+              "CUSTOM" to ("Custom prompt" to ""),
+          )
+
+          const val DEFAULT_GROQ_MODEL: String = "qwen/qwen3.8-27b"
+
+          interface AiSubtitleProvider {
+              val cues: StateFlow<List<AiCue>>
+              val status: StateFlow<String>
+              val enabled: StateFlow<Boolean>
+              val display: StateFlow<AiDisplaySettings>
+              val progressPercent: StateFlow<Int>
+                  get() = MutableStateFlow(0)
+              val livePreviewLine: StateFlow<String>
+                  get() = MutableStateFlow("")
+              val subxSheetOpen: StateFlow<Boolean>
+                  get() = MutableStateFlow(false)
+
+              fun setSubxSheetOpen(open: Boolean) {}
+
+              fun setEnabled(value: Boolean)
+
+              fun updateDisplay(value: AiDisplaySettings)
+
+              fun onMediaChanged(uri: Uri?)
+
+              fun onDurationKnown(durationMs: Long) {}
+
+              fun onSeek(positionMs: Long)
+
+              fun onPosition(positionMs: Long)
+
+              fun retranslate()
+
+              fun enqueueCurrentInBackground()
+
+              fun listCachedSubtitlesForUi(): List<AiCachedSubUi> = emptyList()
+
+              fun loadCachedByHash(hash: String) {}
+
+              fun deleteCachedByHash(hash: String) {}
+
+              fun exportCurrentSubtitle(format: String): Triple<Boolean, String, Long> = Triple(false, "", 0L)
+
+              suspend fun testConnection(): String
+
+              fun loadSettings(): AiKeySettings
+
+              fun saveSettings(settings: AiKeySettings)
+
+              val networkConsent: StateFlow<Boolean>
+
+              fun grantNetworkConsent()
+          }
+
+          object AiSubtitleHook {
+              @Volatile
+              var provider: AiSubtitleProvider? = null
+          }
+          '''
+          )
+
+          # 7. AiSubtitleProviderImpl.kt
+          write_file(
+              "app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/AiSubtitleProviderImpl.kt",
+              r'''package dev.anilbeesetti.nextplayer.aisubs
+
+          import android.content.Context
+          import android.net.Uri
+          import dev.anilbeesetti.nextplayer.aisubs.asr.SenseVoicePipeline
+          import dev.anilbeesetti.nextplayer.aisubs.batch.AiBatchManager
+          import dev.anilbeesetti.nextplayer.aisubs.data.model.ModelDownloadManager
+          import dev.anilbeesetti.nextplayer.aisubs.data.settings.AiDisplaySettingsStore
+          import dev.anilbeesetti.nextplayer.aisubs.data.settings.ApiKeySettingsStore
+          import dev.anilbeesetti.nextplayer.aisubs.data.translation.HybridGroqTranslator
+          import dev.anilbeesetti.nextplayer.aisubs.data.translation.MlKitOfflineTranslator
+          import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheManager
+          import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheRepository
+          import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
+          import dev.anilbeesetti.nextplayer.core.common.AiBatchBridge
+          import dev.anilbeesetti.nextplayer.feature.player.ai.AiCachedSubUi
+          import dev.anilbeesetti.nextplayer.feature.player.ai.AiCue
+          import dev.anilbeesetti.nextplayer.feature.player.ai.AiDisplaySettings
+          import dev.anilbeesetti.nextplayer.feature.player.ai.AiKeySettings
+          import dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleProvider
+          import java.io.File
+          import java.util.Locale
+          import java.util.concurrent.atomic.AtomicLong
+          import kotlinx.coroutines.CoroutineExceptionHandler
+          import kotlinx.coroutines.CoroutineScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.Job
+          import kotlinx.coroutines.SupervisorJob
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import kotlinx.coroutines.launch
+
+          class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
+
+              private val appContext = context.applicationContext
+              private val scope = CoroutineScope(
+                  SupervisorJob() + Dispatchers.Default +
+                      CoroutineExceptionHandler { _, e ->
+                          _status.value = "Error: ${e.message ?: e.javaClass.simpleName}"
+                      },
+              )
+
+              private val prefs = appContext.getSharedPreferences("ai_subs_ui", Context.MODE_PRIVATE)
+              private val settingsStore = ApiKeySettingsStore(appContext)
+              private val displayStore = AiDisplaySettingsStore(appContext)
+              private val offlineTranslator = MlKitOfflineTranslator()
+              private val translator = HybridGroqTranslator(settingsStore) { line ->
+                  offlineTranslator.translateToThai(line)
+              }
+
+              private val modelDir = File(appContext.noBackupFilesDir ?: appContext.filesDir, "sensevoice")
+              private val downloader = ModelDownloadManager(appContext, modelDir)
+
+              private var pipeline: SenseVoicePipeline? = null
+              private var currentUri: Uri? = null
+              private val posMs = AtomicLong(0L)
+              private val durMs = AtomicLong(0L)
+              private var downloadJob: Job? = null
+              private var detachJob: Job? = null
+              private var seekJob: Job? = null
+              private var startJob: Job? = null
+
+              private val _cues = MutableStateFlow<List<AiCue>>(emptyList())
+              override val cues: StateFlow<List<AiCue>> = _cues.asStateFlow()
+
+              private val _status = MutableStateFlow("Ready")
+              override val status: StateFlow<String> = _status.asStateFlow()
+
+              private val _progressPercent = MutableStateFlow(0)
+              override val progressPercent: StateFlow<Int> = _progressPercent.asStateFlow()
+
+              private val _livePreviewLine = MutableStateFlow("")
+              override val livePreviewLine: StateFlow<String> = _livePreviewLine.asStateFlow()
+
+              private val _subxSheetOpen = MutableStateFlow(false)
+              override val subxSheetOpen: StateFlow<Boolean> = _subxSheetOpen.asStateFlow()
+
+              private val _networkConsent = MutableStateFlow(prefs.getBoolean(KEY_CONSENT, true))
+              override val networkConsent: StateFlow<Boolean> = _networkConsent.asStateFlow()
+
+              private val _enabled = MutableStateFlow(prefs.getBoolean(KEY_ENABLED, true))
+              override val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
+              private val _display = MutableStateFlow(loadDisplayWithFloating())
+              override val display: StateFlow<AiDisplaySettings> = _display.asStateFlow()
+
+              init {
+                  AiBatchBridge.queryCacheBadge = { uri ->
+                      SrtCacheRepository.badgeFor(appContext, uri)
+                  }
+              }
+
+              override fun setSubxSheetOpen(open: Boolean) {
+                  _subxSheetOpen.value = open
+              }
+
+              override fun grantNetworkConsent() {
+                  prefs.edit().putBoolean(KEY_CONSENT, true).apply()
+                  _networkConsent.value = true
+              }
+
+              override fun setEnabled(value: Boolean) {
+                  if (value && !_networkConsent.value) grantNetworkConsent()
+                  prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+                  _enabled.value = value
+                  if (value) {
+                      startForCurrent()
+                  } else {
+                      pipeline?.resetForNewVideo()
+                      _cues.value = emptyList()
+                      _progressPercent.value = 0
+                      _status.value = "Off"
+                  }
+              }
+
+              private fun loadDisplayWithFloating(): AiDisplaySettings {
+                  val base = displayStore.load()
+                  return base.copy(
+                      backgroundAlpha = prefs.getFloat("float_bg_alpha", 0.0f),
+                      posXFraction = prefs.getFloat("float_pos_x", 0.5f),
+                      posYFraction = prefs.getFloat("float_pos_y", 0.84f),
+                      boxWidthFraction = prefs.getFloat("float_box_w", 0.84f),
+                      fontScale = prefs.getFloat("float_font_scale", 1.0f),
+                  )
+              }
+
+              override fun updateDisplay(value: AiDisplaySettings) {
+                  displayStore.save(value)
+                  prefs.edit()
+                      .putFloat("float_bg_alpha", value.backgroundAlpha)
+                      .putFloat("float_pos_x", value.posXFraction)
+                      .putFloat("float_pos_y", value.posYFraction)
+                      .putFloat("float_box_w", value.boxWidthFraction)
+                      .putFloat("float_font_scale", value.fontScale)
+                      .apply()
+                  _display.value = value
+              }
+
+              override fun onMediaChanged(uri: Uri?) {
+                  if (uri == null) {
+                      detachJob?.cancel()
+                      detachJob = scope.launch {
+                          delay(1_200L)
+                          currentUri = null
+                          pipeline?.resetForNewVideo()
+                          _cues.value = emptyList()
+                      }
+                      return
+                  }
+                  detachJob?.cancel()
+                  if (uri == currentUri && (_cues.value.isNotEmpty() || _progressPercent.value > 0)) return
+                  currentUri = uri
+                  posMs.set(0L)
+                  pipeline?.resetForNewVideo()
+                  _cues.value = emptyList()
+                  if (_enabled.value) startForCurrent()
+              }
+
+              override fun onDurationKnown(durationMs: Long) {
+                  if (durationMs > 0L) {
+                      durMs.set(durationMs)
+                      pipeline?.updateKnownDuration(durationMs)
+                  }
+              }
+
+              override fun onSeek(positionMs: Long) {
+                  posMs.set(positionMs)
+                  if (!_enabled.value || currentUri == null) return
+                  seekJob?.cancel()
+                  seekJob = scope.launch {
+                      delay(350L)
+                      if (_enabled.value && currentUri != null) startForCurrent()
+                  }
+              }
+
+              override fun onPosition(positionMs: Long) {
+                  posMs.set(positionMs)
+              }
+
+              override fun retranslate() {
+                  val uri = currentUri ?: return
+                  SrtCacheRepository.invalidate(appContext, uri)
+                  pipeline?.resetForNewVideo()
+                  _cues.value = emptyList()
+                  if (!_enabled.value) setEnabled(true) else startForCurrent()
+              }
+
+              override fun enqueueCurrentInBackground() {
+                  val uri = currentUri ?: return
+                  AiBatchManager.get(appContext).enqueue(uri)
+              }
+
+              override fun listCachedSubtitlesForUi(): List<AiCachedSubUi> {
+                  val curHash = currentUri?.let { SrtCacheRepository.hashOf(it) }
+                  return SrtCacheRepository.listCachedSubtitles(appContext).map { item ->
+                      val kb = item.sizeBytes / 1024.0
+                      val sizeStr = String.format(Locale.US, "%.1fKB", kb)
+                      AiCachedSubUi(
+                          hash = item.hash,
+                          mediaName = item.mediaName,
+                          generatedFileName = item.generatedFileName,
+                          sizeLabel = sizeStr,
+                          cueCount = item.cueCount,
+                          isLoaded = item.hash == curHash && _cues.value.isNotEmpty(),
+                      )
+                  }
+              }
+
+              override fun loadCachedByHash(hash: String) {
+                  val found = SrtCacheRepository.listCachedSubtitles(appContext).firstOrNull { it.hash == hash } ?: return
+                  val loaded = runCatching { SrtCacheManager.loadFromSrt(found.srtFile) }.getOrDefault(emptyList())
+                  if (loaded.isNotEmpty()) {
+                      _cues.value = loaded.map { AiCue(it.startMs, it.endMs, it.sourceText, it.translatedText) }
+                      _progressPercent.value = 100
+                      _status.value = "Loaded (${loaded.size})"
+                  }
+              }
+
+              override fun deleteCachedByHash(hash: String) {
+                  SrtCacheRepository.deleteByHash(appContext, hash)
+                  val cur = currentUri
+                  if (cur != null && SrtCacheRepository.hashOf(cur) == hash) {
+                      _cues.value = emptyList()
+                      _progressPercent.value = 0
+                  }
+              }
+
+              override fun exportCurrentSubtitle(format: String): Triple<Boolean, String, Long> {
+                  val snapshot = _cues.value.mapIndexed { idx, c ->
+                      SubtitleCue(idx + 1, c.startMs, c.endMs, c.sourceText, c.translatedText)
+                  }
+                  return SrtCacheRepository.exportFormatted(appContext, currentUri, snapshot, format)
+              }
+
+              override suspend fun testConnection(): String = translator.testConnection()
+
+              override fun loadSettings(): AiKeySettings {
+                  val fb = settingsStore.getFallbackConfig()
+                  return AiKeySettings(
+                      groqKeys = settingsStore.getRawGroqKeys(),
+                      groqModel = settingsStore.getGroqModel(),
+                      fallbackKeys = settingsStore.getRawFallbackKeys(),
+                      fallbackModel = fb.modelId,
+                      fallbackUrl = fb.endpointUrl,
+                      customPrompt = settingsStore.getCustomPrompt(),
+                      contextPreset = settingsStore.getContextPreset().name,
+                      glossary = settingsStore.getRawGlossary(),
+                      extraPrompt = settingsStore.getExtraPrompt(),
+                  )
+              }
+
+              override fun saveSettings(settings: AiKeySettings) {
+                  settingsStore.saveGroqConfig(settings.groqKeys, settings.groqModel)
+                  settingsStore.saveFallbackConfig(settings.fallbackKeys, settings.fallbackModel, settings.fallbackUrl)
+                  settingsStore.saveCustomPrompt(settings.customPrompt)
+                  settingsStore.saveGlossary(settings.glossary)
+                  settingsStore.saveExtraPrompt(settings.extraPrompt)
+              }
+
+              private fun startForCurrent() {
+                  val uri = currentUri ?: return
+                  if (!downloader.isModelInstalled()) {
+                      startAutoDownload()
+                      return
+                  }
+                  val startAt = posMs.get()
+                  val knownDur = durMs.get()
+                  startJob?.cancel()
+                  startJob = scope.launch {
+                      val p = ensurePipeline()
+                      if (knownDur > 0L) p.updateKnownDuration(knownDur)
+                      p.startOrSeek(uri, startAt, SrtCacheRepository.fileFor(appContext, uri)) { posMs.get() }
+                  }
+              }
+
+              @Synchronized
+              private fun ensurePipeline(): SenseVoicePipeline {
+                  pipeline?.let { return it }
+                  val p = SenseVoicePipeline(appContext, modelDir, translator, scope)
+                  pipeline = p
+                  scope.launch {
+                      p.cues.collect { list ->
+                          _cues.value = list.map { AiCue(it.startMs, it.endMs, it.sourceText, it.translatedText) }
+                      }
+                  }
+                  scope.launch { p.statusText.collect { _status.value = it } }
+                  scope.launch { p.progressPercent.collect { _progressPercent.value = it } }
+                  scope.launch { p.livePreviewLine.collect { _livePreviewLine.value = it } }
+                  return p
+              }
+
+              private fun startAutoDownload() {
+                  if (downloadJob?.isActive == true) return
+                  _status.value = "Downloading SenseVoice..."
+                  downloadJob = scope.launch {
+                      val watcher = launch {
+                          downloader.state.collect { st ->
+                              if (st.isDownloading) {
+                                  _progressPercent.value = st.progressPercent
+                                  _status.value = "Downloading model ${st.progressPercent}%"
+                              } else if (st.errorMessage != null) {
+                                  _status.value = st.errorMessage
+                              }
+                          }
+                      }
+                      downloader.downloadSenseVoiceModel(
+                          onComplete = {
+                              ensurePipeline().reloadModelIfAvailable()
+                              if (_enabled.value) startForCurrent()
+                          },
+                      )
+                      watcher.cancel()
+                  }
+              }
+
+              private companion object {
+                  const val KEY_ENABLED = "enabled"
+                  const val KEY_CONSENT = "cloud_consent_ok"
+              }
+          }
+          '''
+          )
+
+          # 8. AiSubtitleOverlay.kt
+          write_file(
+              "feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ai/AiSubtitleOverlay.kt",
+              r'''package dev.anilbeesetti.nextplayer.feature.player.ai
+
+          import android.content.Intent
+          import android.net.Uri
+          import android.widget.Toast
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.gestures.detectDragGestures
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.BoxWithConstraints
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.heightIn
+          import androidx.compose.foundation.layout.offset
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.layout.width
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.Button
+          import androidx.compose.material3.ButtonDefaults
+          import androidx.compose.material3.CircularProgressIndicator
+          import androidx.compose.material3.ExperimentalMaterial3Api
+          import androidx.compose.material3.FilledTonalButton
+          import androidx.compose.material3.ModalBottomSheet
+          import androidx.compose.material3.RadioButton
+          import androidx.compose.material3.Surface
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.DisposableEffect
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableLongStateOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.rememberCoroutineScope
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.Shadow
+          import androidx.compose.ui.graphics.StrokeCap
+          import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.platform.LocalDensity
+          import androidx.compose.ui.text.TextStyle
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextAlign
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.IntOffset
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import androidx.media3.common.MediaItem
+          import androidx.media3.common.Player
+          import java.util.Locale
+          import kotlin.math.roundToInt
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun AiSubtitleOverlay(
+              player: Player?,
+              modifier: Modifier = Modifier,
+          ) {
+              val provider = AiSubtitleHook.provider ?: return
+              val enabled by provider.enabled.collectAsState()
+              val cues by provider.cues.collectAsState()
+              val status by provider.status.collectAsState()
+              val progress by provider.progressPercent.collectAsState()
+              val livePreview by provider.livePreviewLine.collectAsState()
+              val display by provider.display.collectAsState()
+              val sheetOpen by provider.subxSheetOpen.collectAsState()
+
+              var currentPosMs by remember { mutableLongStateOf(0L) }
+              var isPlaying by remember { mutableStateOf(false) }
+
+              DisposableEffect(player, provider) {
+                  if (player == null) {
+                      onDispose { }
+                  } else {
+                      fun syncMedia() {
+                          val uri = extractMediaUri(player.currentMediaItem)
+                          if (uri != null) provider.onMediaChanged(uri)
+                          if (player.duration > 0L) provider.onDurationKnown(player.duration)
+                      }
+                      syncMedia()
+                      isPlaying = player.isPlaying
+                      currentPosMs = player.currentPosition
+
+                      val listener = object : Player.Listener {
+                          override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                              syncMedia()
+                          }
+
+                          override fun onPlaybackStateChanged(playbackState: Int) {
+                              syncMedia()
+                          }
+
+                          override fun onIsPlayingChanged(playing: Boolean) {
+                              isPlaying = playing
+                              syncMedia()
+                          }
+
+                          override fun onPositionDiscontinuity(
+                              oldPosition: Player.PositionInfo,
+                              newPosition: Player.PositionInfo,
+                              reason: Int,
+                          ) {
+                              currentPosMs = newPosition.positionMs
+                              if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                                  provider.onSeek(newPosition.positionMs)
+                              }
+                          }
+                      }
+                      player.addListener(listener)
+                      onDispose {
+                          player.removeListener(listener)
+                      }
+                  }
+              }
+
+              LaunchedEffect(player, enabled, isPlaying) {
+                  if (player == null) return@LaunchedEffect
+                  while (true) {
+                      val uri = extractMediaUri(player.currentMediaItem)
+                      if (uri != null) provider.onMediaChanged(uri)
+                      if (player.duration > 0L) provider.onDurationKnown(player.duration)
+                      val pos = player.currentPosition
+                      currentPosMs = pos
+                      provider.onPosition(pos)
+                      delay(if (isPlaying) 120L else 500L)
+                  }
+              }
+
+              var showCachedSheet by remember { mutableStateOf(false) }
+              var showExportFormatDialog by remember { mutableStateOf(false) }
+              var exportedInfo by remember { mutableStateOf<Triple<String, String, Long>?>(null) }
+
+              BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+                  val maxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                  val maxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                  val isPipTiny = maxW < 620f || maxH < 420f
+                  val density = LocalDensity.current
+
+                  if (enabled && cues.isNotEmpty()) {
+                      val lookupMs = currentPosMs - display.delayMs
+                      val activeCue = remember(cues, lookupMs) { findCueBinary(cues, lookupMs) }
+
+                      if (activeCue != null) {
+                          var posX by remember(display.posXFraction) { mutableStateOf(display.posXFraction) }
+                          var posY by remember(display.posYFraction) { mutableStateOf(display.posYFraction) }
+                          var boxW by remember(display.boxWidthFraction) { mutableStateOf(display.boxWidthFraction) }
+                          var scale by remember(display.fontScale) { mutableStateOf(display.fontScale) }
+
+                          val widthPx = (maxW * boxW.coerceIn(0.35f, 0.96f))
+                          val widthDp = with(density) { widthPx.toDp() }
+                          val offsetX = ((maxW - widthPx) * posX.coerceIn(0f, 1f)).roundToInt()
+                          val offsetY = ((maxH * 0.88f) * posY.coerceIn(0.06f, 0.95f)).roundToInt()
+
+                          Box(
+                              modifier = Modifier
+                                  .offset { IntOffset(offsetX, offsetY) }
+                                  .width(widthDp)
+                                  .pointerInput(maxW, maxH) {
+                                      detectDragGestures(
+                                          onDragEnd = {
+                                              provider.updateDisplay(
+                                                  display.copy(
+                                                      posXFraction = posX,
+                                                      posYFraction = posY,
+                                                      boxWidthFraction = boxW,
+                                                      fontScale = scale,
+                                                  ),
+                                              )
+                                          },
+                                      ) { change, dragAmount ->
+                                          change.consume()
+                                          val availW = (maxW - widthPx).coerceAtLeast(1f)
+                                          posX = (posX + dragAmount.x / availW).coerceIn(0f, 1f)
+                                          posY = (posY + dragAmount.y / (maxH * 0.88f)).coerceIn(0.06f, 0.95f)
+                                      }
+                                  },
+                          ) {
+                              val shadowStyle = Shadow(
+                                  color = Color.Black.copy(alpha = 0.95f),
+                                  offset = Offset(2f, 2f),
+                                  blurRadius = 6f,
+                              )
+                              val thText = activeCue.translatedText?.takeIf { it.isNotBlank() }
+                              val srcText = activeCue.sourceText.takeIf { it.isNotBlank() }
+
+                              Column(
+                                  horizontalAlignment = Alignment.CenterHorizontally,
+                                  modifier = Modifier
+                                      .fillMaxWidth()
+                                      .padding(horizontal = 8.dp, vertical = 4.dp),
+                              ) {
+                                  if (display.showTranslated && thText != null) {
+                                      Text(
+                                          text = thText,
+                                          color = Color(0xFFFFEA00),
+                                          fontSize = (display.translatedSizeSp * scale * if (isPipTiny) 0.7f else 1f).sp,
+                                          fontWeight = if (display.bold) FontWeight.Bold else FontWeight.Medium,
+                                          textAlign = TextAlign.Center,
+                                          style = TextStyle(shadow = shadowStyle),
+                                      )
+                                  }
+                                  if (display.showSource && srcText != null) {
+                                      Text(
+                                          text = srcText,
+                                          color = Color.White.copy(alpha = 0.92f),
+                                          fontSize = (display.sourceSizeSp * scale * if (isPipTiny) 0.7f else 1f).sp,
+                                          fontWeight = FontWeight.Normal,
+                                          textAlign = TextAlign.Center,
+                                          style = TextStyle(shadow = shadowStyle),
+                                      )
+                                  }
+                              }
+
+                              if (!isPipTiny) {
+                                  Canvas(
+                                      modifier = Modifier
+                                          .align(Alignment.BottomEnd)
+                                          .size(26.dp)
+                                          .pointerInput(maxW, maxH) {
+                                              detectDragGestures(
+                                                  onDragEnd = {
+                                                      provider.updateDisplay(
+                                                          display.copy(
+                                                              posXFraction = posX,
+                                                              posYFraction = posY,
+                                                              boxWidthFraction = boxW,
+                                                              fontScale = scale,
+                                                          ),
+                                                      )
+                                                  },
+                                              ) { change, drag ->
+                                                  change.consume()
+                                                  boxW = (boxW + drag.x / maxW).coerceIn(0.35f, 0.96f)
+                                                  scale = (scale + drag.y / 320f).coerceIn(0.65f, 2.2f)
+                                              }
+                                          },
+                                  ) {
+                                      val stroke = 2.6.dp.toPx()
+                                      val arm = 11.dp.toPx()
+                                      val w = size.width - 3.dp.toPx()
+                                      val h = size.height - 3.dp.toPx()
+                                      val handleColor = Color.White.copy(alpha = 0.78f)
+                                      drawLine(
+                                          color = handleColor,
+                                          start = Offset(w - arm, h),
+                                          end = Offset(w, h),
+                                          strokeWidth = stroke,
+                                          cap = StrokeCap.Round,
+                                      )
+                                      drawLine(
+                                          color = handleColor,
+                                          start = Offset(w, h - arm),
+                                          end = Offset(w, h),
+                                          strokeWidth = stroke,
+                                          cap = StrokeCap.Round,
+                                      )
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+
+              if (sheetOpen) {
+                  SubxSubtitlesBottomSheet(
+                      enabled = enabled,
+                      status = status,
+                      progress = progress,
+                      livePreview = livePreview,
+                      cueCount = cues.size,
+                      showDual = display.showSource,
+                      onDismiss = { provider.setSubxSheetOpen(false) },
+                      onSelectEnabled = { provider.setEnabled(it) },
+                      onToggleDual = { dual -> provider.updateDisplay(display.copy(showSource = dual)) },
+                      onRegenerate = { provider.retranslate() },
+                      onOpenCached = { showCachedSheet = true },
+                      onOpenExport = { showExportFormatDialog = true },
+                  )
+              }
+
+              if (showCachedSheet) {
+                  SubxCachedBottomSheet(
+                      provider = provider,
+                      onDismiss = { showCachedSheet = false },
+                      onRequestExport = { showExportFormatDialog = true },
+                  )
+              }
+
+              if (showExportFormatDialog) {
+                  SubxExportFormatDialog(
+                      provider = provider,
+                      onDismiss = { showExportFormatDialog = false },
+                      onExportSuccess = { fmt, savedPath, bytes ->
+                          showExportFormatDialog = false
+                          exportedInfo = Triple(fmt, savedPath, bytes)
+                      },
+                  )
+              }
+
+              exportedInfo?.let { (fmt, savedPath, bytes) ->
+                  SubxExportCompleteDialog(
+                      formatLabel = fmt,
+                      savedPath = savedPath,
+                      sizeBytes = bytes,
+                      onDismiss = { exportedInfo = null },
+                  )
+              }
+          }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          private fun SubxSubtitlesBottomSheet(
+              enabled: Boolean,
+              status: String,
+              progress: Int,
+              livePreview: String,
+              cueCount: Int,
+              showDual: Boolean,
+              onDismiss: () -> Unit,
+              onSelectEnabled: (Boolean) -> Unit,
+              onToggleDual: (Boolean) -> Unit,
+              onRegenerate: () -> Unit,
+              onOpenCached: () -> Unit,
+              onOpenExport: () -> Unit,
+          ) {
+              ModalBottomSheet(
+                  onDismissRequest = onDismiss,
+                  containerColor = Color(0xFF181A1F),
+                  contentColor = Color.White,
+              ) {
+                  Column(
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .padding(horizontal = 20.dp, vertical = 8.dp),
+                  ) {
+                      Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          horizontalArrangement = Arrangement.SpaceBetween,
+                          verticalAlignment = Alignment.CenterVertically,
+                      ) {
+                          Text("Subtitles", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                              Surface(
+                                  shape = CircleShape,
+                                  color = if (!showDual) Color(0xFF394457) else Color(0xFF252830),
+                                  modifier = Modifier.clickable { onToggleDual(false) },
+                              ) {
+                                  Text(
+                                      "Primary",
+                                      modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                      fontSize = 13.sp,
+                                  )
+                              }
+                              Surface(
+                                  shape = CircleShape,
+                                  color = if (showDual) Color(0xFF394457) else Color(0xFF252830),
+                                  modifier = Modifier.clickable { onToggleDual(true) },
+                              ) {
+                                  Text(
+                                      "Secondary",
+                                      modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                      fontSize = 13.sp,
+                                  )
+                              }
+                          }
+                      }
+
+                      Spacer(modifier = Modifier.height(14.dp))
+
+                      if (enabled && progress in 1..99) {
+                          Surface(
+                              shape = RoundedCornerShape(16.dp),
+                              color = Color(0xFF262A34),
+                              modifier = Modifier.fillMaxWidth(),
+                          ) {
+                              Row(
+                                  modifier = Modifier.padding(16.dp),
+                                  verticalAlignment = Alignment.CenterVertically,
+                              ) {
+                                  Box(contentAlignment = Alignment.Center) {
+                                      CircularProgressIndicator(
+                                          progress = { progress / 100f },
+                                          strokeWidth = 2.5.dp,
+                                          color = Color(0xFFA8C7FA),
+                                          modifier = Modifier.size(36.dp),
+                                      )
+                                      Text("$progress%", fontSize = 10.sp, color = Color(0xFFA8C7FA))
+                                  }
+                                  Spacer(modifier = Modifier.width(14.dp))
+                                  Column(modifier = Modifier.weight(1f)) {
+                                      Text(status, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                      if (livePreview.isNotBlank()) {
+                                          Text(
+                                              text = livePreview,
+                                              fontSize = 12.sp,
+                                              color = Color.White.copy(alpha = 0.72f),
+                                              maxLines = 1,
+                                              overflow = TextOverflow.Ellipsis,
+                                          )
+                                      }
+                                  }
+                              }
+                          }
+                          Spacer(modifier = Modifier.height(12.dp))
+                      }
+
+                      Surface(
+                          shape = RoundedCornerShape(18.dp),
+                          color = Color(0xFF20232B),
+                          modifier = Modifier.fillMaxWidth(),
+                      ) {
+                          Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                              Row(
+                                  modifier = Modifier
+                                      .fillMaxWidth()
+                                      .clickable { onSelectEnabled(false) }
+                                      .padding(horizontal = 14.dp, vertical = 10.dp),
+                                  verticalAlignment = Alignment.CenterVertically,
+                              ) {
+                                  RadioButton(selected = !enabled, onClick = { onSelectEnabled(false) })
+                                  Spacer(modifier = Modifier.width(8.dp))
+                                  Text("None (Off)", fontSize = 15.sp)
+                              }
+
+                              Row(
+                                  modifier = Modifier
+                                      .fillMaxWidth()
+                                      .clickable { onRegenerate() }
+                                      .padding(horizontal = 18.dp, vertical = 10.dp),
+                                  verticalAlignment = Alignment.CenterVertically,
+                              ) {
+                                  Text("✦", color = Color(0xFFA8C7FA), fontSize = 18.sp)
+                                  Spacer(modifier = Modifier.width(12.dp))
+                                  Column {
+                                      Text("Generate subtitle (Auto)", color = Color(0xFFA8C7FA), fontSize = 15.sp)
+                                      Text(
+                                          "SenseVoice · CJK → Thai (Automatic)",
+                                          color = Color.Gray,
+                                          fontSize = 12.sp,
+                                      )
+                                  }
+                              }
+
+                              Row(
+                                  modifier = Modifier
+                                      .fillMaxWidth()
+                                      .clickable { onSelectEnabled(true) }
+                                      .padding(horizontal = 14.dp, vertical = 10.dp),
+                                  verticalAlignment = Alignment.CenterVertically,
+                              ) {
+                                  RadioButton(selected = enabled, onClick = { onSelectEnabled(true) })
+                                  Spacer(modifier = Modifier.width(8.dp))
+                                  Text(
+                                      text = "Generated: SenseVoice ($cueCount)",
+                                      fontSize = 14.sp,
+                                      modifier = Modifier.weight(1f),
+                                  )
+                                  Text(
+                                      text = if (progress >= 100) "✓ Loaded" else "$progress%",
+                                      fontSize = 12.sp,
+                                      color = if (progress >= 100) Color(0xFF6DD58C) else Color(0xFFA8C7FA),
+                                  )
+                              }
+                          }
+                      }
+
+                      Spacer(modifier = Modifier.height(16.dp))
+
+                      Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          horizontalArrangement = Arrangement.spacedBy(10.dp),
+                      ) {
+                          Button(
+                              onClick = onRegenerate,
+                              colors = ButtonDefaults.buttonColors(
+                                  containerColor = Color(0xFFA8C7FA),
+                                  contentColor = Color(0xFF062E6F),
+                              ),
+                              modifier = Modifier.weight(1f),
+                          ) {
+                              Text("✦ Generate")
+                          }
+                          FilledTonalButton(
+                              onClick = onOpenCached,
+                              modifier = Modifier.weight(1f),
+                          ) {
+                              Text("Cached")
+                          }
+                          FilledTonalButton(
+                              onClick = onOpenExport,
+                              modifier = Modifier.weight(1f),
+                          ) {
+                              Text("Export")
+                          }
+                      }
+
+                      Spacer(modifier = Modifier.height(18.dp))
+                  }
+              }
+          }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          private fun SubxCachedBottomSheet(
+              provider: AiSubtitleProvider,
+              onDismiss: () -> Unit,
+              onRequestExport: () -> Unit,
+          ) {
+              var items by remember { mutableStateOf(provider.listCachedSubtitlesForUi()) }
+
+              ModalBottomSheet(
+                  onDismissRequest = onDismiss,
+                  containerColor = Color(0xFF181A1F),
+                  contentColor = Color.White,
+              ) {
+                  Column(
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .padding(horizontal = 20.dp, vertical = 8.dp),
+                  ) {
+                      Row(
+                          modifier = Modifier.fillMaxWidth(),
+                          horizontalArrangement = Arrangement.SpaceBetween,
+                          verticalAlignment = Alignment.CenterVertically,
+                      ) {
+                          Text("Cached subtitles (${items.size})", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                          TextButton(onClick = onDismiss) { Text("✕", color = Color.White) }
+                      }
+                      Spacer(modifier = Modifier.height(10.dp))
+
+                      if (items.isEmpty()) {
+                          Box(
+                              modifier = Modifier
+                                  .fillMaxWidth()
+                                  .padding(vertical = 32.dp),
+                              contentAlignment = Alignment.Center,
+                          ) {
+                              Text("No cached subtitles yet (Auto-generated on play)", color = Color.Gray)
+                          }
+                      } else {
+                          LazyColumn(
+                              verticalArrangement = Arrangement.spacedBy(10.dp),
+                              modifier = Modifier.heightIn(max = 360.dp),
+                          ) {
+                              items(items, key = { it.hash }) { entry ->
+                                  Surface(
+                                      shape = RoundedCornerShape(16.dp),
+                                      color = Color(0xFF242832),
+                                      modifier = Modifier
+                                          .fillMaxWidth()
+                                          .clickable {
+                                              provider.loadCachedByHash(entry.hash)
+                                              items = provider.listCachedSubtitlesForUi()
+                                          },
+                                  ) {
+                                      Row(
+                                          modifier = Modifier.padding(14.dp),
+                                          verticalAlignment = Alignment.CenterVertically,
+                                      ) {
+                                          Column(modifier = Modifier.weight(1f)) {
+                                              Text(
+                                                  "Generated: SenseVoice (Auto Thai)",
+                                                  fontWeight = FontWeight.SemiBold,
+                                                  fontSize = 14.sp,
+                                              )
+                                              Text(
+                                                  entry.generatedFileName,
+                                                  color = Color.LightGray,
+                                                  fontSize = 12.sp,
+                                                  maxLines = 2,
+                                                  overflow = TextOverflow.Ellipsis,
+                                              )
+                                              Spacer(modifier = Modifier.height(4.dp))
+                                              Text(
+                                                  "${entry.sizeLabel} · Recently (${entry.cueCount} cues)",
+                                                  color = Color.Gray,
+                                                  fontSize = 11.sp,
+                                              )
+                                          }
+                                          TextButton(
+                                              onClick = {
+                                                  provider.deleteCachedByHash(entry.hash)
+                                                  items = provider.listCachedSubtitlesForUi()
+                                              },
+                                          ) {
+                                              Text("🗑", fontSize = 16.sp)
+                                          }
+                                          TextButton(
+                                              onClick = {
+                                                  provider.loadCachedByHash(entry.hash)
+                                                  onRequestExport()
+                                              },
+                                          ) {
+                                              Text("⤓", fontSize = 17.sp, color = Color(0xFFA8C7FA))
+                                          }
+                                          if (entry.isLoaded) {
+                                              Surface(
+                                                  shape = CircleShape,
+                                                  color = Color(0xFF1E3A28),
+                                              ) {
+                                                  Text(
+                                                      "✓ Loaded",
+                                                      color = Color(0xFF6DD58C),
+                                                      fontSize = 11.sp,
+                                                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                  )
+                                              }
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                      Spacer(modifier = Modifier.height(18.dp))
+                  }
+              }
+          }
+
+          @Composable
+          private fun SubxExportFormatDialog(
+              provider: AiSubtitleProvider,
+              onDismiss: () -> Unit,
+              onExportSuccess: (String, String, Long) -> Unit,
+          ) {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+              val formats = listOf(
+                  Triple("SRT", "SRT (Standard Subtitles)", "Compatible with most players"),
+                  Triple("VTT", "VTT (Web Subtitles)", "Optimized for web players"),
+                  Triple("TXT", "TXT (Plain Text)", "Text only, no timestamps"),
+                  Triple("PDF", "PDF Document", "Text only in PDF format"),
+              )
+
+              AlertDialog(
+                  onDismissRequest = onDismiss,
+                  containerColor = Color(0xFF20232B),
+                  titleContentColor = Color.White,
+                  textContentColor = Color.White,
+                  title = { Text("Export subtitle") },
+                  text = {
+                      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                          Text("Select export format", color = Color.LightGray, fontSize = 13.sp)
+                          formats.forEach { (ext, title, desc) ->
+                              Surface(
+                                  shape = RoundedCornerShape(14.dp),
+                                  color = Color(0xFF2B2F3A),
+                                  modifier = Modifier
+                                      .fillMaxWidth()
+                                      .clickable {
+                                          scope.launch {
+                                              val (ok, msg, bytes) = withContext(Dispatchers.IO) {
+                                                  provider.exportCurrentSubtitle(ext)
+                                              }
+                                              if (ok) {
+                                                  onExportSuccess(title, msg, bytes)
+                                              } else {
+                                                  Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                              }
+                                          }
+                                      },
+                              ) {
+                                  Column(modifier = Modifier.padding(14.dp)) {
+                                      Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                      Text(desc, color = Color.Gray, fontSize = 12.sp)
+                                  }
+                              }
+                          }
+                      }
+                  },
+                  confirmButton = {
+                      TextButton(onClick = onDismiss) { Text("Cancel", color = Color(0xFFA8C7FA)) }
+                  },
+              )
+          }
+
+          @Composable
+          private fun SubxExportCompleteDialog(
+              formatLabel: String,
+              savedPath: String,
+              sizeBytes: Long,
+              onDismiss: () -> Unit,
+          ) {
+              val context = LocalContext.current
+              val fileName = savedPath.substringAfterLast('/')
+              val folderPath = savedPath.substringBeforeLast('/')
+              val sizeStr = String.format(Locale.US, "%.1fKB", sizeBytes / 1024.0)
+
+              AlertDialog(
+                  onDismissRequest = onDismiss,
+                  containerColor = Color(0xFF20232B),
+                  titleContentColor = Color.White,
+                  textContentColor = Color.White,
+                  title = { Text("Export complete") },
+                  text = {
+                      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                          Text("Exported as $formatLabel", color = Color.LightGray, fontSize = 13.sp)
+                          Text(fileName, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                          Text("Size: $sizeStr", color = Color.LightGray, fontSize = 12.sp)
+                          Spacer(modifier = Modifier.height(4.dp))
+                          Text("Folder path:", color = Color.Gray, fontSize = 12.sp)
+                          Text(folderPath, color = Color.LightGray, fontSize = 12.sp)
+                      }
+                  },
+                  dismissButton = {
+                      TextButton(onClick = onDismiss) { Text("Save only", color = Color(0xFFA8C7FA)) }
+                  },
+                  confirmButton = {
+                      Button(
+                          onClick = {
+                              runCatching {
+                                  val share = Intent(Intent.ACTION_SEND).apply {
+                                      type = "text/plain"
+                                      putExtra(Intent.EXTRA_TEXT, savedPath)
+                                  }
+                                  context.startActivity(Intent.createChooser(share, "Share subtitle"))
+                              }
+                              onDismiss()
+                          },
+                          colors = ButtonDefaults.buttonColors(
+                              containerColor = Color(0xFFA8C7FA),
+                              contentColor = Color(0xFF062E6F),
+                          ),
+                      ) {
+                          Text("Share")
+                      }
+                  },
+              )
+          }
+
+          private fun extractMediaUri(item: MediaItem?): Uri? {
+              if (item == null) return null
+              item.localConfiguration?.uri?.let { return it }
+              val id = item.mediaId
+              if (id.isNotBlank()) return runCatching { Uri.parse(id) }.getOrNull()
+              return null
+          }
+
+          private fun findCueBinary(cues: List<AiCue>, positionMs: Long): AiCue? {
+              var lo = 0
+              var hi = cues.lastIndex
+              var candidate = -1
+              while (lo <= hi) {
+                  val mid = (lo + hi) ushr 1
+                  if (cues[mid].startMs <= positionMs) {
+                      candidate = mid
+                      lo = mid + 1
+                  } else {
+                      hi = mid - 1
+                  }
+              }
+              if (candidate < 0) return null
+              val cue = cues[candidate]
+              return if (positionMs <= cue.endMs + 400L) cue else null
+          }
+          '''
+          )
+
+          # 9. Patch ControlsBottomView.kt to add SubxControlBarPill on the control bar
+          ctrl_path = Path("feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/controls/ControlsBottomView.kt")
+          if ctrl_path.exists():
+              csrc = ctrl_path.read_text(encoding="utf-8")
+              if "SubxControlBarPill" not in csrc:
+                  pill_helper = '''
+          @androidx.compose.runtime.Composable
+          private fun SubxControlBarPill() {
+              val provider = dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook.provider ?: return
+              val enabledState = androidx.compose.runtime.collectAsState(provider.enabled)
+              val pctState = androidx.compose.runtime.collectAsState(provider.progressPercent)
+              val cuesState = androidx.compose.runtime.collectAsState(provider.cues)
+              val enabled = enabledState.value
+              val pct = pctState.value
+              val cues = cuesState.value
+              val label = when {
+                  !enabled -> "AI Off"
+                  pct in 1..99 -> "✦ AI ${pct}%"
+                  cues.isNotEmpty() -> "✦ AI ✓"
+                  else -> "✦ AI"
+              }
+              val bg = if (enabled && pct >= 100 && cues.isNotEmpty()) {
+                  androidx.compose.ui.graphics.Color(0xCC1E3A28)
+              } else {
+                  androidx.compose.ui.graphics.Color(0xCC242832)
+              }
+              androidx.compose.material3.Surface(
+                  onClick = { provider.setSubxSheetOpen(true) },
+                  shape = androidx.compose.foundation.shape.CircleShape,
+                  color = bg,
+              ) {
+                  androidx.compose.material3.Text(
+                      text = label,
+                      color = androidx.compose.ui.graphics.Color(0xFFA8C7FA),
+                      style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                      modifier = androidx.compose.ui.Modifier.padding(
+                          horizontal = androidx.compose.ui.unit.Dp(12f),
+                          vertical = androidx.compose.ui.unit.Dp(6f),
+                      ),
+                  )
+              }
+          }
+          '''
+                  idx = csrc.rfind("Row(")
+                  if idx != -1:
+                      brace = csrc.find("{", idx)
+                      if brace != -1:
+                          csrc = csrc[:brace + 1] + "\n            SubxControlBarPill()\n" + csrc[brace + 1:] + "\n" + pill_helper
+                          ctrl_path.write_text(csrc, encoding="utf-8")
+
+          # 10. Patch VideoItem.kt to display green "✓ AI Sub" badge on cached videos
+          vid_path = Path("feature/videopicker/src/main/java/dev/anilbeesetti/nextplayer/feature/videopicker/composables/VideoItem.kt")
+          if vid_path.exists():
+              vsrc = vid_path.read_text(encoding="utf-8")
+              if "SubxVideoItemBadge" not in vsrc:
+                  v_helper = '''
+          @androidx.compose.runtime.Composable
+          private fun SubxVideoItemBadge(uriString: String) {
+              val verState = androidx.compose.runtime.collectAsState(dev.anilbeesetti.nextplayer.core.common.AiBatchBridge.cacheVersion)
+              val badge = androidx.compose.runtime.remember(uriString, verState.value) {
+                  runCatching {
+                      dev.anilbeesetti.nextplayer.core.common.AiBatchBridge.queryCacheBadge?.invoke(android.net.Uri.parse(uriString))
+                  }.getOrNull()
+              } ?: return
+              if (badge.cueCount <= 0) return
+              val txt = if (badge.isComplete) "✓ AI Sub" else "AI ${badge.progressPercent}%"
+              val bg = if (badge.isComplete) androidx.compose.ui.graphics.Color(0xDD1E3A28) else androidx.compose.ui.graphics.Color(0xDD394457)
+              val fg = if (badge.isComplete) androidx.compose.ui.graphics.Color(0xFF6DD58C) else androidx.compose.ui.graphics.Color(0xFFA8C7FA)
+              androidx.compose.material3.Surface(
+                  shape = androidx.compose.foundation.shape.CircleShape,
+                  color = bg,
+                  modifier = androidx.compose.ui.Modifier.padding(androidx.compose.ui.unit.Dp(6f)),
+              ) {
+                  androidx.compose.material3.Text(
+                      text = txt,
+                      color = fg,
+                      style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                      modifier = androidx.compose.ui.Modifier.padding(
+                          horizontal = androidx.compose.ui.unit.Dp(8f),
+                          vertical = androidx.compose.ui.unit.Dp(3f),
+                      ),
+                  )
+              }
+          }
+          '''
+                  anchor = "AsyncImage("
+                  pos = vsrc.find(anchor)
+                  if pos != -1:
+                      end_call = vsrc.find("\n                )", pos)
+                      if end_call != -1:
+                          insert_at = end_call + len("\n                )")
+                          vsrc = vsrc[:insert_at] + "\n                SubxVideoItemBadge(video.uriString)" + vsrc[insert_at:] + "\n" + v_helper
+                          vid_path.write_text(vsrc, encoding="utf-8")
+
+          PYEOF
+          python3 /tmp/apply_subx_auto.py
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure scripts are executable
+        run: chmod +x ./gradlew ./tools/fetch-sherpa-onnx.sh
+
+      - name: Fetch sherpa-onnx AAR
+        run: ./tools/fetch-sherpa-onnx.sh
+
+      - name: Format Kotlin code with ktlintFormat
+        run: ./gradlew ktlintFormat --no-daemon || true
+
+      - name: Build SubX Auto Edition APK
+        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Commit upgraded source back to main
+        if: github.ref == 'refs/heads/main'
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "feat(subx): automatic CJK-to-Thai pipeline, SubX sheets, multi-format export & frameless L-overlay [skip ci]"
+            git push origin HEAD:main || true
+          fi
+
+      - name: Package clean APKs
+        run: |
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk release-assets/NextPlayer-SubX-Auto-v0.23.0-arm64-v8a.apk
+          cp app/build/outputs/apk/debug/app-universal-debug.apk release-assets/NextPlayer-SubX-Auto-v0.23.0-universal.apk
+          cd release-assets
+          sha256sum *.apk > SHA256SUMS.txt
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NextPlayer-SubX-Auto-APKs
+          path: release-assets/*
+          retention-days: 30
+
+      - name: Publish Direct Download to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: v0.23.0-subx-auto
+          name: "NextPlayer-Sub v0.23.0 (SubX Auto Edition)"
+          body: |
+            ## NextPlayer-Sub — SubX Auto Edition (v0.23.0)
+            - **ทำงานอัตโนมัติ 100%:** เปิดคลิปปุ๊บ สกัดเสียง SenseVoice (CJK) + แปลไทย 18+ ให้อัตโนมัติทันที ไม่ต้องกด Generate / Translate แยกหลายรอบแบบแอปเดิม
+            - **หน้าจอสะอาดสไตล์ SubX:** ลบป้ายดำกลางจอทิ้งถาวร ย้ายปุ่ม `✦ AI XX%` ลงแท่นควบคุมด้านล่าง (โชว์เฉพาะตอนแตะจอ)
+            - **แผ่นเมนู Subtitles & Cached แบบ SubX:** กดปุ่ม `✦ AI` บนแท่นควบคุมเพื่อเปิดดูหลอดเปอร์เซ็นต์วงกลม, ประโยคที่กำลังถอดเสียงสด, สลับ Primary / Secondary, เช็กคลัง `Cached subtitles` (`✓ Loaded`) และกด Export ได้ครบทั้ง **SRT / VTT / TXT / PDF** ลงโฟลเดอร์ `/storage/emulated/0/Documents/SubXPlayer/Exports`
+            - **Floating Overlay ไร้เส้นกรอบ + ตัว L มุมขวาล่าง:** ลากย้ายซับได้ทั่วทั้งจอ ไม่มีกรอบสี่เหลี่ยมรกตา ดึงตัว `L` มุมขวาล่างเพื่อย่อ-ขยายได้ทันที
+          files: |
+            release-assets/NextPlayer-SubX-Auto-v0.23.0-arm64-v8a.apk
+            release-assets/NextPlayer-SubX-Auto-v0.23.0-universal.apk
+            release-assets/SHA256SUMS.txt
+          draft: false
+          prerelease: false
