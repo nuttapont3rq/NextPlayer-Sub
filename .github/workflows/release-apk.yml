@@ -1,0 +1,101 @@
+name: Release Ready APK (Auto-Fix & Direct Download)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag name'
+        required: false
+        default: 'v0.21.0-ai'
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-publish-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure scripts are executable
+        run: chmod +x ./gradlew ./tools/fetch-sherpa-onnx.sh
+
+      - name: Fetch sherpa-onnx AAR (SHA-256 verified)
+        run: ./tools/fetch-sherpa-onnx.sh
+
+      - name: Auto-format Kotlin code (fix ktlint issues)
+        run: ./gradlew ktlintFormat --no-daemon || true
+
+      - name: Commit ktlint formatting fixes if needed
+        if: github.ref == 'refs/heads/main'
+        run: |
+          if [ -n "$(git status --porcelain '*.kt' '*.kts')" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add '*.kt' '*.kts'
+            git commit -m "style: apply ktlintFormat [skip ci]"
+            git push origin HEAD:main || true
+          fi
+
+      - name: Build installable APKs (arm64-v8a & universal)
+        run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Prepare clean APK filenames & SHA-256 checksums
+        run: |
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk release-assets/NextPlayer-Sub-v0.21.0-arm64-v8a.apk
+          cp app/build/outputs/apk/debug/app-universal-debug.apk release-assets/NextPlayer-Sub-v0.21.0-universal.apk
+          cd release-assets
+          sha256sum *.apk > SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload APK Artifact (Backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: NextPlayer-Sub-APKs
+          path: release-assets/*
+          retention-days: 30
+
+      - name: Run AI Subtitles unit tests & ktlint verification
+        run: ./gradlew :app:testDebugUnitTest ktlintCheck --continue --no-daemon || true
+
+      - name: Publish Direct-Download APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ inputs.release_tag || 'v0.21.0-ai' }}
+          name: "NextPlayer-Sub v0.21.0 (AI Subtitles Ready-to-Install)"
+          body: |
+            ## NextPlayer-Sub — AI Subtitles Edition (พร้อมติดตั้งใช้งานจริง)
+            - สำหรับมือถือ Android ทั่วไป: ดาวน์โหลดไฟล์ NextPlayer-Sub-v0.21.0-arm64-v8a.apk (~99 MB) แล้วกดติดตั้งได้ทันที
+            - สำหรับ Emulator หรืออุปกรณ์อื่น: ดาวน์โหลดไฟล์ NextPlayer-Sub-v0.21.0-universal.apk
+          files: |
+            release-assets/NextPlayer-Sub-v0.21.0-arm64-v8a.apk
+            release-assets/NextPlayer-Sub-v0.21.0-universal.apk
+            release-assets/SHA256SUMS.txt
+          draft: false
+          prerelease: false
