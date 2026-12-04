@@ -1,0 +1,967 @@
+name: SubX UI & Cache Upgrade + Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/subx-upgrade.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  upgrade-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply SubX-style UI, Floating L-Overlay & Cache Upgrade
+        run: |
+          cat << 'PYEOF' > /tmp/apply_subx_upgrade.py
+          from pathlib import Path
+
+          files = {}
+
+          files["core/common/src/main/java/dev/anilbeesetti/nextplayer/core/common/AiBatchBridge.kt"] = r'''package dev.anilbeesetti.nextplayer.core.common
+
+          import android.net.Uri
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+
+          data class AiCacheBadgeInfo(
+              val cueCount: Int,
+              val translatedCount: Int,
+              val progressPercent: Int,
+              val isRunning: Boolean = false,
+          ) {
+              val isComplete: Boolean
+                  get() = cueCount > 0 && translatedCount >= cueCount && !isRunning
+          }
+
+          object AiBatchBridge {
+              @Volatile
+              var enqueue: ((List<Pair<Uri, String>>) -> Unit)? = null
+
+              @Volatile
+              var queryCacheBadge: ((Uri) -> AiCacheBadgeInfo?)? = null
+
+              private val _cacheVersion = MutableStateFlow(0L)
+              val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
+
+              fun notifyCacheChanged() {
+                  _cacheVersion.value = _cacheVersion.value + 1L
+              }
+          }
+          '''
+
+          files["app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/domain/model/SrtCacheRepository.kt"] = r'''package dev.anilbeesetti.nextplayer.aisubs.domain.model
+
+          import android.content.ContentValues
+          import android.content.Context
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Environment
+          import android.provider.MediaStore
+          import android.provider.OpenableColumns
+          import dev.anilbeesetti.nextplayer.core.common.AiBatchBridge
+          import dev.anilbeesetti.nextplayer.core.common.AiCacheBadgeInfo
+          import java.io.File
+          import java.security.MessageDigest
+          import java.util.concurrent.ConcurrentHashMap
+
+          data class CachedSrtSummary(
+              val file: File,
+              val cueCount: Int,
+              val translatedCount: Int,
+              val updatedAtMs: Long,
+              val firstLinePreview: String,
+          )
+
+          object SrtCacheRepository {
+              private const val DIRECTORY = "ai_srt"
+              private const val HASH_LENGTH = 24
+
+              private val liveProgress = ConcurrentHashMap<String, AiCacheBadgeInfo>()
+              private val badgeMemo = ConcurrentHashMap<String, AiCacheBadgeInfo>()
+
+              fun fileFor(context: Context, uri: Uri): File {
+                  val dir = File(
+                      context.cacheDir,
+                      DIRECTORY,
+                  ).apply { mkdirs() }
+                  return File(
+                      dir,
+                      "${hashOf(uri)}.srt",
+                  )
+              }
+
+              fun read(context: Context, uri: Uri): List<SubtitleCue> = SrtCacheManager.loadFromSrt(
+                  fileFor(
+                      context,
+                      uri,
+                  ),
+              )
+
+              fun write(context: Context, uri: Uri, cues: List<SubtitleCue>) {
+                  if (cues.isEmpty()) return
+                  runCatching {
+                      val f = fileFor(
+                          context,
+                          uri,
+                      )
+                      SrtCacheManager.exportToSrt(
+                          cues,
+                          f,
+                      )
+                      val translated = cues.count { !it.translatedText.isNullOrBlank() }
+                      val pct = ((translated * 100) / cues.size.coerceAtLeast(1)).coerceIn(1, 100)
+                      badgeMemo[hashOf(uri)] = AiCacheBadgeInfo(
+                          cueCount = cues.size,
+                          translatedCount = translated,
+                          progressPercent = pct,
+                          isRunning = false,
+                      )
+                      AiBatchBridge.notifyCacheChanged()
+                  }
+              }
+
+              fun updateLiveProgress(
+                  uri: Uri,
+                  cueCount: Int,
+                  translatedCount: Int,
+                  progressPercent: Int,
+                  isRunning: Boolean,
+              ) {
+                  val key = hashOf(uri)
+                  val info = AiCacheBadgeInfo(
+                      cueCount = cueCount,
+                      translatedCount = translatedCount,
+                      progressPercent = progressPercent.coerceIn(0, 100),
+                      isRunning = isRunning,
+                  )
+                  if (isRunning) {
+                      liveProgress[key] = info
+                  } else {
+                      liveProgress.remove(key)
+                      if (cueCount > 0) {
+                          badgeMemo[key] = info
+                      }
+                  }
+                  AiBatchBridge.notifyCacheChanged()
+              }
+
+              fun badgeFor(context: Context, uri: Uri): AiCacheBadgeInfo? {
+                  val key = hashOf(uri)
+                  liveProgress[key]?.let { return it }
+                  badgeMemo[key]?.let { return it }
+                  val f = fileFor(
+                      context,
+                      uri,
+                  )
+                  if (!f.exists() || f.length() == 0L) return null
+                  val cues = runCatching { SrtCacheManager.loadFromSrt(f) }.getOrDefault(emptyList())
+                  if (cues.isEmpty()) return null
+                  val translated = cues.count { !it.translatedText.isNullOrBlank() }
+                  val pct = ((translated * 100) / cues.size).coerceIn(1, 100)
+                  val info = AiCacheBadgeInfo(
+                      cueCount = cues.size,
+                      translatedCount = translated,
+                      progressPercent = pct,
+                      isRunning = false,
+                  )
+                  badgeMemo[key] = info
+                  return info
+              }
+
+              fun invalidate(context: Context, uri: Uri) {
+                  val key = hashOf(uri)
+                  liveProgress.remove(key)
+                  badgeMemo.remove(key)
+                  runCatching {
+                      fileFor(
+                          context,
+                          uri,
+                      ).delete()
+                  }
+                  AiBatchBridge.notifyCacheChanged()
+              }
+
+              fun deleteCachedFile(file: File) {
+                  val key = file.nameWithoutExtension
+                  liveProgress.remove(key)
+                  badgeMemo.remove(key)
+                  runCatching { file.delete() }
+                  AiBatchBridge.notifyCacheChanged()
+              }
+
+              fun listAllCached(context: Context): List<CachedSrtSummary> {
+                  val dir = File(
+                      context.cacheDir,
+                      DIRECTORY,
+                  )
+                  val list = dir.listFiles { f -> f.isFile && f.extension.equals("srt", ignoreCase = true) }
+                      ?: return emptyList()
+                  return list.mapNotNull { f ->
+                      val cues = runCatching { SrtCacheManager.loadFromSrt(f) }.getOrDefault(emptyList())
+                      if (cues.isEmpty()) return@mapNotNull null
+                      val translated = cues.count { !it.translatedText.isNullOrBlank() }
+                      val preview = cues.firstOrNull { !it.translatedText.isNullOrBlank() }?.translatedText
+                          ?: cues.first().sourceText
+                      CachedSrtSummary(
+                          file = f,
+                          cueCount = cues.size,
+                          translatedCount = translated,
+                          updatedAtMs = f.lastModified(),
+                          firstLinePreview = preview.take(60),
+                      )
+                  }.sortedByDescending { it.updatedAtMs }
+              }
+
+              fun exportToPublicDownloads(
+                  context: Context,
+                  uri: Uri?,
+                  cues: List<SubtitleCue>,
+                  fallbackName: String = "subtitle",
+              ): String {
+                  if (cues.isEmpty()) return "ยังไม่มีประโยคซับให้บันทึก"
+                  val baseName = resolveBaseName(
+                      context,
+                      uri,
+                      fallbackName,
+                  )
+                  val fileName = "$baseName.th.srt"
+                  val temp = File(
+                      context.cacheDir,
+                      "export_tmp.srt",
+                  )
+                  SrtCacheManager.exportToSrt(
+                      cues,
+                      temp,
+                  )
+                  val bytes = temp.readBytes()
+                  runCatching { temp.delete() }
+
+                  return runCatching {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                          val resolver = context.contentResolver
+                          val values = ContentValues().apply {
+                              put(
+                                  MediaStore.MediaColumns.DISPLAY_NAME,
+                                  fileName,
+                              )
+                              put(
+                                  MediaStore.MediaColumns.MIME_TYPE,
+                                  "application/x-subrip",
+                              )
+                              put(
+                                  MediaStore.MediaColumns.RELATIVE_PATH,
+                                  Environment.DIRECTORY_DOWNLOADS + "/NextSub",
+                              )
+                          }
+                          val dest = resolver.insert(
+                              MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                              values,
+                          ) ?: error("สร้างไฟล์ใน Download ไม่สำเร็จ")
+                          resolver.openOutputStream(dest)?.use { it.write(bytes) }
+                          "บันทึกสำเร็จ: Download/NextSub/$fileName (${cues.size} ประโยค)"
+                      } else {
+                          @Suppress("DEPRECATION")
+                          val dir = File(
+                              Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                              "NextSub",
+                          ).apply { mkdirs() }
+                          val out = File(
+                              dir,
+                              fileName,
+                          )
+                          out.writeBytes(bytes)
+                          "บันทึกสำเร็จ: ${out.absolutePath} (${cues.size} ประโยค)"
+                      }
+                  }.getOrElse { err ->
+                      val appOut = File(
+                          context.getExternalFilesDir(null) ?: context.filesDir,
+                          fileName,
+                      )
+                      runCatching { appOut.writeBytes(bytes) }
+                      "บันทึกสำรองไว้ที่: ${appOut.absolutePath} (${err.message})"
+                  }
+              }
+
+              private fun resolveBaseName(context: Context, uri: Uri?, fallback: String): String {
+                  if (uri == null) return fallback
+                  val queried = runCatching {
+                      context.contentResolver.query(
+                          uri,
+                          arrayOf(OpenableColumns.DISPLAY_NAME),
+                          null,
+                          null,
+                          null,
+                      )?.use { cursor ->
+                          if (cursor.moveToFirst()) cursor.getString(0) else null
+                      }
+                  }.getOrNull()
+                  val raw = queried ?: uri.lastPathSegment ?: fallback
+                  return raw.substringAfterLast('/')
+                      .substringBeforeLast('.')
+                      .replace(
+                          Regex("[^\\p{L}\\p{N}._-]"),
+                          "_",
+                      )
+                      .takeIf { it.isNotBlank() } ?: fallback
+              }
+
+              private fun hashOf(uri: Uri): String = MessageDigest.getInstance("SHA-256")
+                  .digest(uri.toString().toByteArray())
+                  .joinToString("") { "%02x".format(it) }
+                  .take(HASH_LENGTH)
+          }
+          '''
+
+          files["app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/data/translation/HybridGroqTranslator.kt"] = r'''package dev.anilbeesetti.nextplayer.aisubs.data.translation
+
+          import dev.anilbeesetti.nextplayer.aisubs.data.settings.ApiKeySettingsStore
+          import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
+          import java.util.concurrent.ConcurrentHashMap
+          import java.util.concurrent.TimeUnit
+          import java.util.concurrent.atomic.AtomicInteger
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.withContext
+          import kotlinx.serialization.json.Json
+          import kotlinx.serialization.json.buildJsonArray
+          import kotlinx.serialization.json.buildJsonObject
+          import kotlinx.serialization.json.contentOrNull
+          import kotlinx.serialization.json.jsonArray
+          import kotlinx.serialization.json.jsonObject
+          import kotlinx.serialization.json.jsonPrimitive
+          import kotlinx.serialization.json.put
+          import kotlinx.serialization.json.putJsonObject
+          import okhttp3.MediaType.Companion.toMediaType
+          import okhttp3.OkHttpClient
+          import okhttp3.Request
+          import okhttp3.RequestBody.Companion.toRequestBody
+
+          fun interface LocalOfflineTranslator {
+              suspend fun translateLine(sourceText: String): String?
+          }
+
+          class HybridGroqTranslator(
+              private val settingsStore: ApiKeySettingsStore,
+              private val offlineTranslator: LocalOfflineTranslator? = null,
+          ) {
+              private val json = Json { ignoreUnknownKeys = true }
+              private val mediaType = "application/json; charset=utf-8".toMediaType()
+              private val client = OkHttpClient.Builder()
+                  .connectTimeout(
+                      8,
+                      TimeUnit.SECONDS,
+                  )
+                  .readTimeout(
+                      20,
+                      TimeUnit.SECONDS,
+                  )
+                  .build()
+
+              @Volatile var lastHttpCode: Int = 0
+                  private set
+
+              private val groqRoundRobin = AtomicInteger(0)
+              private val fallbackRoundRobin = AtomicInteger(0)
+              private val keyCooldownUntilMs = ConcurrentHashMap<String, Long>()
+
+              private companion object {
+                  const val MAX_RETRIES = 2
+                  const val RETRY_BASE_DELAY_MS = 400L
+              }
+
+              private val refusalMarkers = listOf(
+                  "cannot fulfill",
+                  "cannot translate",
+                  "i cannot",
+                  "as an ai",
+                  "inappropriate",
+                  "explicit content",
+                  "ขออภัย",
+                  "ไม่สามารถแปล",
+              )
+
+              suspend fun translateBatchWithFallback(
+                  batch: List<SubtitleCue>,
+                  previousContextLines: List<String> = emptyList(),
+              ): Map<Int, String> = withContext(Dispatchers.IO) {
+                  if (batch.isEmpty()) return@withContext emptyMap()
+                  val result = mutableMapOf<Int, String>()
+
+                  val groqKeys = settingsStore.getParsedGroqKeys()
+                  if (groqKeys.isNotEmpty()) {
+                      val groqOut = callWithKeyRotation(
+                          keys = groqKeys,
+                          counter = groqRoundRobin,
+                          url = "https://api.groq.com/openai/v1/chat/completions",
+                          model = settingsStore.getGroqModel(),
+                          disableGroqReasoning = settingsStore.getGroqModel().contains(
+                              "qwen",
+                              ignoreCase = true,
+                          ),
+                          cues = batch,
+                          contextLines = previousContextLines,
+                      )
+                      result.putAll(groqOut)
+
+                      // Rescue individual missing lines when a multi-line batch only partially succeeded.
+                      if (groqOut.isNotEmpty() && groqOut.size < batch.size) {
+                          val missed = batch.filter { !result.containsKey(it.id) }
+                          for (singleCue in missed) {
+                              val singleOut = callWithKeyRotation(
+                                  keys = groqKeys,
+                                  counter = groqRoundRobin,
+                                  url = "https://api.groq.com/openai/v1/chat/completions",
+                                  model = settingsStore.getGroqModel(),
+                                  disableGroqReasoning = settingsStore.getGroqModel().contains(
+                                      "qwen",
+                                      ignoreCase = true,
+                                  ),
+                                  cues = listOf(singleCue),
+                                  contextLines = previousContextLines,
+                              )
+                              result.putAll(singleOut)
+                          }
+                      }
+                  }
+
+                  val missingAfterGroq = batch.filter { !result.containsKey(it.id) }
+                  if (missingAfterGroq.isEmpty()) return@withContext result
+
+                  val fb = settingsStore.getFallbackConfig()
+                  if (fb.apiKeys.isNotEmpty() && fb.modelId.isNotBlank()) {
+                      val fbOut = callWithKeyRotation(
+                          keys = fb.apiKeys,
+                          counter = fallbackRoundRobin,
+                          url = fb.endpointUrl,
+                          model = fb.modelId,
+                          disableGroqReasoning = false,
+                          cues = missingAfterGroq,
+                          contextLines = previousContextLines,
+                      )
+                      result.putAll(fbOut)
+                  }
+
+                  val stillMissing = batch.filter { !result.containsKey(it.id) }
+                  if (stillMissing.isNotEmpty() && offlineTranslator != null) {
+                      for (cue in stillMissing) {
+                          offlineTranslator.translateLine(cue.sourceText)?.takeIf { it.isNotBlank() }?.let {
+                              result[cue.id] = it
+                          }
+                      }
+                  }
+                  result
+              }
+
+              suspend fun testConnection(): String = withContext(Dispatchers.IO) {
+                  val sample = listOf(
+                      SubtitleCue(
+                          0,
+                          0L,
+                          1000L,
+                          "こんにちは",
+                      ),
+                  )
+                  val lines = mutableListOf<String>()
+                  val groqKeys = settingsStore.getParsedGroqKeys()
+                  if (groqKeys.isEmpty()) {
+                      lines += "Groq: ยังไม่ได้ใส่ key"
+                  } else {
+                      val model = settingsStore.getGroqModel()
+                      val (code, out) = executeSingleRequest(
+                          "https://api.groq.com/openai/v1/chat/completions",
+                          groqKeys.first(),
+                          model,
+                          model.contains(
+                              "qwen",
+                              ignoreCase = true,
+                          ),
+                          sample,
+                          emptyList(),
+                      )
+                      lines +=
+                          "Groq ($model): " +
+                          if (out.isNotEmpty()) "OK → ${out.values.first()}" else "ล้มเหลว HTTP $code"
+                  }
+                  val fb = settingsStore.getFallbackConfig()
+                  if (fb.apiKeys.isEmpty() || fb.modelId.isBlank()) {
+                      lines += "Fallback: ยังไม่ได้ตั้งค่า"
+                  } else {
+                      val (code, out) = executeSingleRequest(
+                          fb.endpointUrl,
+                          fb.apiKeys.first(),
+                          fb.modelId,
+                          false,
+                          sample,
+                          emptyList(),
+                      )
+                      lines +=
+                          "Fallback (${fb.modelId}): " +
+                          if (out.isNotEmpty()) "OK → ${out.values.first()}" else "ล้มเหลว HTTP $code"
+                  }
+                  lines.joinToString("\n")
+              }
+
+              private suspend fun callWithKeyRotation(
+                  keys: List<String>,
+                  counter: AtomicInteger,
+                  url: String,
+                  model: String,
+                  disableGroqReasoning: Boolean,
+                  cues: List<SubtitleCue>,
+                  contextLines: List<String>,
+              ): Map<Int, String> {
+                  val now = System.currentTimeMillis()
+                  if (keyCooldownUntilMs.size > 16) keyCooldownUntilMs.entries.removeIf { it.value < now }
+                  val total = keys.size
+                  val startIdx = (counter.getAndIncrement() and Int.MAX_VALUE) % total
+
+                  for (attempt in 0 until total) {
+                      val key = keys[(startIdx + attempt) % total]
+                      val cooldownUntil = keyCooldownUntilMs[key] ?: 0L
+                      if (now < cooldownUntil && total > 1) continue
+
+                      val (httpCode, parsedMap) = executeWithRetry(
+                          url,
+                          key,
+                          model,
+                          disableGroqReasoning,
+                          cues,
+                          contextLines,
+                      )
+                      lastHttpCode = httpCode
+                      if (httpCode == 429) {
+                          keyCooldownUntilMs[key] = System.currentTimeMillis() + 60_000L
+                          continue
+                      }
+                      if (parsedMap.isNotEmpty()) return parsedMap
+                  }
+                  return emptyMap()
+              }
+
+              private suspend fun executeWithRetry(
+                  url: String,
+                  key: String,
+                  model: String,
+                  disableGroqReasoning: Boolean,
+                  cues: List<SubtitleCue>,
+                  contextLines: List<String>,
+              ): Pair<Int, Map<Int, String>> {
+                  var backoffMs = RETRY_BASE_DELAY_MS
+                  var result = executeSingleRequest(
+                      url,
+                      key,
+                      model,
+                      disableGroqReasoning,
+                      cues,
+                      contextLines,
+                  )
+                  repeat(MAX_RETRIES) {
+                      val transient = result.first == -1 || result.first >= 500
+                      if (!transient || result.second.isNotEmpty()) return result
+                      delay(backoffMs)
+                      backoffMs *= 2
+                      result = executeSingleRequest(
+                          url,
+                          key,
+                          model,
+                          disableGroqReasoning,
+                          cues,
+                          contextLines,
+                      )
+                  }
+                  return result
+              }
+
+              private fun executeSingleRequest(
+                  url: String,
+                  key: String,
+                  model: String,
+                  disableGroqReasoning: Boolean,
+                  cues: List<SubtitleCue>,
+                  contextLines: List<String>,
+              ): Pair<Int, Map<Int, String>> = runCatching {
+                  val inputObj = buildJsonObject {
+                      cues.forEach {
+                          put(
+                              it.id.toString(),
+                              it.sourceText,
+                          )
+                      }
+                  }.toString()
+                  val ctx = if (contextLines.isNotEmpty()) {
+                      "Context:\n" +
+                          contextLines.takeLast(3).joinToString("\n") +
+                          "\n\n"
+                  } else {
+                      ""
+                  }
+                  val jsonContract =
+                      "\nReturn valid JSON with identical keys only " +
+                          "(same keys as the input object, values are the Thai translations).\n\n"
+                  val prompt = settingsStore.getCustomPrompt() + jsonContract + ctx + inputObj
+
+                  val bodyJson = buildJsonObject {
+                      put(
+                          "model",
+                          model,
+                      )
+                      if (disableGroqReasoning) {
+                          put(
+                              "reasoning_effort",
+                              "none",
+                          )
+                      }
+                      put(
+                          "temperature",
+                          0.35,
+                      )
+                      put(
+                          "top_p",
+                          0.85,
+                      )
+                      put(
+                          "max_completion_tokens",
+                          2048,
+                      )
+                      putJsonObject("response_format") {
+                          put(
+                              "type",
+                              "json_object",
+                          )
+                      }
+                      put(
+                          "messages",
+                          buildJsonArray {
+                              add(
+                                  buildJsonObject {
+                                      put(
+                                          "role",
+                                          "user",
+                                      )
+                                      put(
+                                          "content",
+                                          prompt,
+                                      )
+                                  },
+                              )
+                          },
+                      )
+                  }.toString()
+
+                  val req = Request.Builder()
+                      .url(url)
+                      .addHeader(
+                          "Authorization",
+                          "Bearer $key",
+                      )
+                      .post(bodyJson.toRequestBody(mediaType))
+                      .build()
+
+                  client.newCall(req).execute().use { resp ->
+                      val code = resp.code
+                      if (!resp.isSuccessful) {
+                          return Pair(
+                              code,
+                              emptyMap(),
+                          )
+                      }
+                      val raw = resp.body?.string() ?: return Pair(
+                          code,
+                          emptyMap(),
+                      )
+                      val content = json.parseToJsonElement(raw).jsonObject["choices"]
+                          ?.jsonArray?.firstOrNull()?.jsonObject?.get("message")
+                          ?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
+                          ?: return Pair(
+                              code,
+                              emptyMap(),
+                          )
+
+                      val cleaned = content.trim().removePrefix(
+                          "```json",
+                      ).removePrefix("```").removeSuffix("```").trim()
+                      val parsed = json.parseToJsonElement(cleaned).jsonObject
+                      val orderedValues = parsed.values.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }
+                      val valid = buildMap {
+                          cues.forEachIndexed { idx, c ->
+                              val direct = parsed[c.id.toString()]?.jsonPrimitive?.contentOrNull?.trim()
+                              val candidate = direct ?: if (orderedValues.size == cues.size) {
+                                  orderedValues[idx]
+                              } else {
+                                  null
+                              }
+                              if (!candidate.isNullOrBlank() &&
+                                  refusalMarkers.none { candidate.lowercase().contains(it) }
+                              ) {
+                                  put(
+                                      c.id,
+                                      candidate,
+                                  )
+                              }
+                          }
+                      }
+                      Pair(
+                          code,
+                          valid,
+                      )
+                  }
+              }.getOrDefault(
+                  Pair(
+                      -1,
+                      emptyMap(),
+                  ),
+              )
+          }
+          '''
+
+          files["app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/asr/SenseVoicePipeline.kt"] = r'''package dev.anilbeesetti.nextplayer.aisubs.asr
+
+          import android.content.Context
+          import android.media.MediaMetadataRetriever
+          import android.net.Uri
+          import com.k2fsa.sherpa.onnx.FeatureConfig
+          import com.k2fsa.sherpa.onnx.OfflineModelConfig
+          import com.k2fsa.sherpa.onnx.OfflineRecognizer
+          import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+          import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
+          import dev.anilbeesetti.nextplayer.aisubs.data.translation.HybridGroqTranslator
+          import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheManager
+          import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheRepository
+          import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
+          import java.io.File
+          import kotlin.math.abs
+          import kotlinx.coroutines.CoroutineScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.Job
+          import kotlinx.coroutines.channels.Channel
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import kotlinx.coroutines.flow.collect
+          import kotlinx.coroutines.flow.update
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withTimeoutOrNull
+
+          private const val MAX_TRANSLATE_BATCH = 4
+          private const val SRT_EXPORT_INTERVAL_MS = 5_000L
+
+          class SenseVoicePipeline(
+              private val context: Context,
+              private val modelDir: File,
+              private val translator: HybridGroqTranslator,
+              private val scope: CoroutineScope,
+          ) {
+              private val extractor = Mp4PcmLookAheadExtractor(
+                  context,
+                  maxLookAheadMs = 45_000L,
+              )
+              private var recognizer: OfflineRecognizer? = null
+              private var activeJob: Job? = null
+              private var lastSrtExportMs = 0L
+              private var activeUri: Uri? = null
+              private var activeCacheFile: File? = null
+
+              private val _cues = MutableStateFlow<List<SubtitleCue>>(emptyList())
+              val cues: StateFlow<List<SubtitleCue>> = _cues.asStateFlow()
+
+              private val _statusText = MutableStateFlow("พร้อมทำงาน")
+              val statusText: StateFlow<String> = _statusText.asStateFlow()
+
+              private val _progressPercent = MutableStateFlow(0)
+              val progressPercent: StateFlow<Int> = _progressPercent.asStateFlow()
+
+              init {
+                  reloadModelIfAvailable()
+              }
+
+              @Synchronized
+              fun isModelReady(): Boolean = recognizer != null
+
+              @Synchronized
+              fun reloadModelIfAvailable(): Boolean {
+                  val modelFile = File(
+                      modelDir,
+                      "model.int8.onnx",
+                  )
+                  val tokensFile = File(
+                      modelDir,
+                      "tokens.txt",
+                  )
+                  if (!modelFile.exists() || !tokensFile.exists() || modelFile.length() < 100_000_000L) {
+                      _statusText.value = "ยังไม่ได้ติดตั้งโมเดล SenseVoice"
+                      return false
+                  }
+                  return runCatching {
+                      recognizer?.release()
+                      val senseConfig = OfflineSenseVoiceModelConfig(
+                          model = modelFile.absolutePath,
+                          language = "auto",
+                          useInverseTextNormalization = true,
+                      )
+                      val modelConfig = OfflineModelConfig(
+                          senseVoice = senseConfig,
+                          tokens = tokensFile.absolutePath,
+                          numThreads = 4,
+                          debug = false,
+                          provider = "cpu",
+                      )
+                      recognizer = OfflineRecognizer(
+                          assetManager = null,
+                          config = OfflineRecognizerConfig(
+                              featConfig = FeatureConfig(
+                                  sampleRate = 16000,
+                                  featureDim = 80,
+                              ),
+                              modelConfig = modelConfig,
+                          ),
+                      )
+                      _statusText.value = "โมเดล SenseVoice พร้อมใช้งาน"
+                      true
+                  }.getOrElse { err ->
+                      _statusText.value = "โหลดโมเดลไม่สำเร็จ: ${err.localizedMessage ?: "ไฟล์ไม่สมบูรณ์"}"
+                      false
+                  }
+              }
+
+              fun startOrSeek(
+                  videoUri: Uri,
+                  startPosMs: Long,
+                  srtCacheFile: File,
+                  positionProvider: () -> Long,
+              ) {
+                  flushPendingCacheSync()
+                  activeJob?.cancel()
+                  activeUri = videoUri
+                  activeCacheFile = srtCacheFile
+
+                  val totalDurationMs = readVideoDurationMs(videoUri)
+
+                  if (_cues.value.isEmpty() && srtCacheFile.exists()) {
+                      val cached = SrtCacheManager.loadFromSrt(srtCacheFile)
+                      if (cached.isNotEmpty()) {
+                          _cues.value = cached
+                          val maxEnd = cached.maxOfOrNull { it.endMs } ?: 0L
+                          val cachedPct = if (totalDurationMs > 0L) {
+                              ((maxEnd * 100L) / totalDurationMs).toInt().coerceIn(1, 100)
+                          } else {
+                              100
+                          }
+                          _progressPercent.value = cachedPct
+                          _statusText.value = "โหลดจากแคช ${cached.size} ประโยค"
+                      }
+                  }
+
+                  val activeRecognizer = recognizer
+                  if (activeRecognizer == null && !reloadModelIfAvailable()) {
+                      _statusText.value = "กรุณาดาวน์โหลดโมเดล AI ในหน้าตั้งค่าก่อน"
+                      return
+                  }
+
+                  activeJob = scope.launch(Dispatchers.Default) {
+                      var savedFirstBatch = false
+                      val translateChannel = Channel<SubtitleCue>(Channel.UNLIMITED)
+                      val translateJob = launch(Dispatchers.IO) {
+                          val history = ArrayDeque<String>(4)
+                          while (true) {
+                              val first = translateChannel.receiveCatching().getOrNull() ?: break
+                              val batch = mutableListOf(first)
+                              withTimeoutOrNull(700L) {
+                                  while (batch.size < MAX_TRANSLATE_BATCH) {
+                                      val next = translateChannel.receiveCatching().getOrNull() ?: break
+                                      batch.add(next)
+                                  }
+                              }
+                              flushBatch(
+                                  videoUri = videoUri,
+                                  batch = batch.toList(),
+                                  history = history,
+                                  srtCacheFile = srtCacheFile,
+                                  forceSave = !savedFirstBatch,
+                              )
+                              savedFirstBatch = true
+                          }
+                      }
+
+                      if (_cues.value.isEmpty()) {
+                          _progressPercent.value = 1
+                          _statusText.value = "สกัดเสียง 1%"
+                      }
+
+                      // Also re-queue any cached cues that had missing translations from an interrupted run.
+                      _cues.value.filter { it.translatedText.isNullOrBlank() }.forEach { untranslated ->
+                          translateChannel.trySend(untranslated)
+                      }
+
+                      try {
+                          extractor.extractSpeechSegments(
+                              videoUri,
+                              startPosMs,
+                              positionProvider,
+                          ).collect { seg ->
+                              val rec = recognizer ?: return@collect
+                              if (totalDurationMs > 0L) {
+                                  val pct = ((seg.endMs * 100L) / totalDurationMs).toInt().coerceIn(1, 99)
+                                  if (pct > _progressPercent.value) {
+                                      _progressPercent.value = pct
+                                  }
+                              }
+
+                              val alreadyCovered = _cues.value.any {
+                                  abs(it.startMs - seg.startMs) < 600L &&
+                                      !it.translatedText.isNullOrBlank()
+                              }
+                              if (alreadyCovered) return@collect
+
+                              val stream = rec.createStream()
+                              val text = try {
+                                  stream.acceptWaveform(
+                                      seg.pcm16kMono,
+                                      16000,
+                                  )
+                                  rec.decode(stream)
+                                  rec.getResult(stream).text.trim()
+                              } finally {
+                                  stream.release()
+                              }
+
+                              if (text.isNotEmpty()) {
+                                  val cue = SubtitleCue(
+                                      seg.startMs.toInt(),
+                                      seg.startMs,
+                                      seg.endMs,
+                                      text,
+                                  )
+                                  upsertCue(cue)
+                                  translateChannel.trySend(cue)
+                                  val curList = _cues.value
+                                  val trCount = curList.count { !it.translatedText.isNullOrBlank() }
+                                  SrtCacheRepository.updateLiveProgress(
+                                      uri = videoUri,
+                                      cueCount = curList.size,
+                                      translatedCount = trCount,
+                                      progressPercent = _progressPercent.value,
+                                      isRunning = true,
+                                  )
+                                  _statusText.value = "สกัดเสียง \${_progressPercent.value}% (\${curList.size} ซับ)"
+                              }
+                          }
+                      } finally {
+                          translateChannel.close()
+                          runCatching { translateJob.join() }
+                          saveSrtCache(
+                              videoUri = videoUri,
+                              file = srtCacheFile,
+                              force = true,
+                          )
+                          val finalCues = 
