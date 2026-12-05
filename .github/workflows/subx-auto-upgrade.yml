@@ -1,4 +1,4 @@
-name: SubX Auto Edition v0.24.0 Release
+name: SubX Auto Edition v0.25.0 (Full-File Overwrite & Clean Build)
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: subx-v24-${{ github.ref }}
+  group: subx-v25-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -24,55 +24,27 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Apply SubX Clean Screen, Docked Pill, L-Overlay & Cache Sheets
+      - name: Full-File Clean Overwrite for SubX UI, Frameless L-Overlay & Auto Cache
         run: |
-          cat << 'PYEOF' > /tmp/apply_subx_v24.py
+          cat << 'PYEOF' > /tmp/apply_subx_v25.py
           from pathlib import Path
-          import re
+          import subprocess
           import textwrap
 
-          def write_kt(rel: str, code: str) -> None:
+          # 0. Restore any previously half-patched source files to clean git state first
+          subprocess.run(
+              ["git", "checkout", "HEAD", "--", "core", "feature", "app"],
+              check=False,
+          )
+
+          def write_full(rel: str, code: str) -> None:
               p = Path(rel)
               p.parent.mkdir(parents=True, exist_ok=True)
               p.write_text(textwrap.dedent(code).lstrip("\n"), encoding="utf-8")
-              print("Wrote:", rel)
+              print("Wrote full file:", rel)
 
-          # 1. Core Bridge for Video Picker green badges
-          write_kt(
-              "core/common/src/main/java/dev/anilbeesetti/nextplayer/core/common/AiBatchBridge.kt",
-              r'''
-              package dev.anilbeesetti.nextplayer.core.common
-
-              import android.net.Uri
-              import kotlinx.coroutines.flow.MutableStateFlow
-              import kotlinx.coroutines.flow.StateFlow
-              import kotlinx.coroutines.flow.asStateFlow
-
-              data class AiCacheBadgeInfo(
-                  val cueCount: Int,
-                  val progressPercent: Int,
-                  val isComplete: Boolean,
-              )
-
-              object AiBatchBridge {
-                  @Volatile
-                  var enqueue: ((List<Pair<Uri, String>>) -> Unit)? = null
-
-                  @Volatile
-                  var queryCacheBadge: ((Uri) -> AiCacheBadgeInfo?)? = null
-
-                  private val _cacheVersion = MutableStateFlow(0L)
-                  val cacheVersion: StateFlow<Long> = _cacheVersion.asStateFlow()
-
-                  fun notifyCacheChanged() {
-                      _cacheVersion.value = _cacheVersion.value + 1L
-                  }
-              }
-              '''
-          )
-
-          # 2. AiSubtitleHook.kt (100% backward-compatible + SubX sheet states)
-          write_kt(
+          # 1. FULL FILE: AiSubtitleHook.kt (100% compatible with all existing callers + SubX state)
+          write_full(
               "feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ai/AiSubtitleHook.kt",
               r'''
               package dev.anilbeesetti.nextplayer.feature.player.ai
@@ -181,8 +153,8 @@ jobs:
               '''
           )
 
-          # 3. SubxCacheHelper.kt (Persistent cache + SRT/VTT/TXT/PDF Exporter)
-          write_kt(
+          # 2. FULL FILE: SubxCacheHelper.kt (Persistent Cache + SRT / VTT / TXT / PDF Exporter)
+          write_full(
               "app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/SubxCacheHelper.kt",
               r'''
               package dev.anilbeesetti.nextplayer.aisubs
@@ -199,8 +171,6 @@ jobs:
               import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheManager
               import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheRepository
               import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
-              import dev.anilbeesetti.nextplayer.core.common.AiBatchBridge
-              import dev.anilbeesetti.nextplayer.core.common.AiCacheBadgeInfo
               import dev.anilbeesetti.nextplayer.feature.player.ai.AiCachedSubUi
               import java.io.ByteArrayOutputStream
               import java.io.File
@@ -242,25 +212,8 @@ jobs:
                               setProperty("done", done.toString())
                           }
                           File(dir(context), "$h.properties").outputStream().use { props.store(it, null) }
-                          AiBatchBridge.notifyCacheChanged()
                       }
                   }
-
-                  fun badgeFor(context: Context, uri: Uri): AiCacheBadgeInfo? = runCatching {
-                      val h = hashOf(uri)
-                      val meta = File(dir(context), "$h.properties")
-                      if (meta.exists()) {
-                          val p = Properties().apply { meta.inputStream().use { load(it) } }
-                          val count = p.getProperty("cues")?.toIntOrNull() ?: 0
-                          if (count > 0) {
-                              val done = p.getProperty("done")?.toBoolean() ?: true
-                              val pct = p.getProperty("pct")?.toIntOrNull() ?: 100
-                              return AiCacheBadgeInfo(count, pct, done)
-                          }
-                      }
-                      val legacy = SrtCacheRepository.read(context, uri)
-                      if (legacy.isNotEmpty()) AiCacheBadgeInfo(legacy.size, 100, true) else null
-                  }.getOrNull()
 
                   fun listUi(context: Context, activeUri: Uri?, activeCount: Int): List<AiCachedSubUi> = runCatching {
                       val curHash = activeUri?.let { hashOf(it) }
@@ -278,7 +231,7 @@ jobs:
                               val mediaName = p.getProperty("name").orEmpty().ifBlank { "media_$h.mp4" }
                               AiCachedSubUi(
                                   hash = h,
-                                  generatedFileName = "generated_${mediaName}.[senseVoice].th.srt",
+                                  generatedFileName = "generated_${mediaName}.[senseVoiceZhEnJaKoYueInt8].th.srt",
                                   sizeLabel = String.format(Locale.US, "%.1fKB", srt.length() / 1024.0),
                                   cueCount = count,
                                   isLoaded = h == curHash && activeCount > 0,
@@ -295,7 +248,6 @@ jobs:
                       runCatching {
                           File(dir(context), "$hash.srt").delete()
                           File(dir(context), "$hash.properties").delete()
-                          AiBatchBridge.notifyCacheChanged()
                       }
                   }
 
@@ -308,7 +260,7 @@ jobs:
                       if (cues.isEmpty()) return Triple(false, "ยังไม่มีซับให้ส่งออก", 0L)
                       val name = if (uri != null) resolveName(context, uri) else "video"
                       val ext = format.lowercase(Locale.US)
-                      val outName = "generated_${name}.th_${System.currentTimeMillis() / 1000L}.$ext"
+                      val outName = "generated_${name}.[senseVoiceZhEnJaKoYueInt8].th_${System.currentTimeMillis() / 1000L}.$ext"
                       val mime = when (ext) {
                           "vtt" -> "text/vtt"
                           "txt" -> "text/plain"
@@ -361,7 +313,10 @@ jobs:
 
                   private fun buildSrt(cues: List<SubtitleCue>): String = buildString {
                       cues.sortedBy { it.startMs }.forEachIndexed { i, c ->
-                          val b = listOfNotNull(c.translatedText?.trim()?.ifEmpty { null }, c.sourceText.trim().ifEmpty { null }).joinToString("\n")
+                          val b = listOfNotNull(
+                              c.translatedText?.trim()?.ifEmpty { null },
+                              c.sourceText.trim().ifEmpty { null },
+                          ).joinToString("\n")
                           if (b.isNotEmpty()) {
                               append(i + 1).append('\n')
                               append(ts(c.startMs, false)).append(" --> ").append(ts(c.endMs.coerceAtLeast(c.startMs + 400L), false)).append('\n')
@@ -373,7 +328,10 @@ jobs:
                   private fun buildVtt(cues: List<SubtitleCue>): String = buildString {
                       append("WEBVTT\n\n")
                       cues.sortedBy { it.startMs }.forEach { c ->
-                          val b = listOfNotNull(c.translatedText?.trim()?.ifEmpty { null }, c.sourceText.trim().ifEmpty { null }).joinToString("\n")
+                          val b = listOfNotNull(
+                              c.translatedText?.trim()?.ifEmpty { null },
+                              c.sourceText.trim().ifEmpty { null },
+                          ).joinToString("\n")
                           if (b.isNotEmpty()) {
                               append(ts(c.startMs, true)).append(" --> ").append(ts(c.endMs.coerceAtLeast(c.startMs + 400L), true)).append('\n')
                               append(b).append("\n\n")
@@ -404,11 +362,15 @@ jobs:
                               page = doc.startPage(PdfDocument.PageInfo.Builder(595, 842, pNum).create())
                               y = 44f
                           }
-                          page.canvas.drawText("[${ts(c.startMs, false).substringBefore(',')}] ${(c.translatedText ?: c.sourceText).take(85)}", 36f, y, paint)
+                          val line = "[${ts(c.startMs, false).substringBefore(',')}] ${(c.translatedText ?: c.sourceText).take(85)}"
+                          page.canvas.drawText(line, 36f, y, paint)
                           y += 16f
                       }
                       doc.finishPage(page)
-                      return ByteArrayOutputStream().also { doc.writeTo(it); doc.close() }.toByteArray()
+                      val bos = ByteArrayOutputStream()
+                      doc.writeTo(bos)
+                      doc.close()
+                      return bos.toByteArray()
                   }
 
                   private fun resolveName(context: Context, uri: Uri): String {
@@ -427,8 +389,315 @@ jobs:
               '''
           )
 
-          # 4. AiSubtitleOverlay.kt (NO top banner + Frameless L-Handle + SubX Bottom Sheets)
-          write_kt(
+          # 3. FULL FILE: SenseVoicePipeline.kt (Auto CJK->Thai, Live %, NonCancellable Cache Save)
+          write_full(
+              "app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/asr/SenseVoicePipeline.kt",
+              r'''
+              package dev.anilbeesetti.nextplayer.aisubs.asr
+
+              import android.content.Context
+              import android.media.MediaMetadataRetriever
+              import android.net.Uri
+              import com.k2fsa.sherpa.onnx.FeatureConfig
+              import com.k2fsa.sherpa.onnx.OfflineModelConfig
+              import com.k2fsa.sherpa.onnx.OfflineRecognizer
+              import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+              import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
+              import dev.anilbeesetti.nextplayer.aisubs.SubxCacheHelper
+              import dev.anilbeesetti.nextplayer.aisubs.data.translation.HybridGroqTranslator
+              import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
+              import dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook
+              import java.io.File
+              import kotlin.math.abs
+              import kotlinx.coroutines.CoroutineScope
+              import kotlinx.coroutines.Dispatchers
+              import kotlinx.coroutines.Job
+              import kotlinx.coroutines.NonCancellable
+              import kotlinx.coroutines.channels.Channel
+              import kotlinx.coroutines.flow.MutableStateFlow
+              import kotlinx.coroutines.flow.StateFlow
+              import kotlinx.coroutines.flow.asStateFlow
+              import kotlinx.coroutines.flow.collect
+              import kotlinx.coroutines.flow.update
+              import kotlinx.coroutines.launch
+              import kotlinx.coroutines.withContext
+              import kotlinx.coroutines.withTimeoutOrNull
+
+              private const val MAX_TRANSLATE_BATCH = 6
+              private const val SRT_SAVE_INTERVAL_MS = 4_000L
+              private val SENSE_TAGS = Regex("<\\|[^|]+\\|>")
+
+              class SenseVoicePipeline(
+                  private val context: Context,
+                  private val modelDir: File,
+                  private val translator: HybridGroqTranslator,
+                  private val scope: CoroutineScope,
+              ) {
+                  private val extractor = Mp4PcmLookAheadExtractor(
+                      context,
+                      maxLookAheadMs = 60_000L,
+                  )
+                  private var recognizer: OfflineRecognizer? = null
+                  private var activeJob: Job? = null
+                  private var lastSaveMs = 0L
+                  private var currentUri: Uri? = null
+
+                  private val _cues = MutableStateFlow<List<SubtitleCue>>(emptyList())
+                  val cues: StateFlow<List<SubtitleCue>> = _cues.asStateFlow()
+
+                  private val _statusText = MutableStateFlow("Ready")
+                  val statusText: StateFlow<String> = _statusText.asStateFlow()
+
+                  init {
+                      reloadModelIfAvailable()
+                  }
+
+                  @Synchronized
+                  fun isModelReady(): Boolean = recognizer != null
+
+                  @Synchronized
+                  fun reloadModelIfAvailable(): Boolean {
+                      val modelFile = File(modelDir, "model.int8.onnx")
+                      val tokensFile = File(modelDir, "tokens.txt")
+                      if (!modelFile.exists() || !tokensFile.exists() || modelFile.length() < 100_000_000L) {
+                          _statusText.value = "SenseVoice model required"
+                          return false
+                      }
+                      return runCatching {
+                          recognizer?.release()
+                          val senseConfig = OfflineSenseVoiceModelConfig(
+                              model = modelFile.absolutePath,
+                              language = "auto",
+                              useInverseTextNormalization = true,
+                          )
+                          val modelConfig = OfflineModelConfig(
+                              senseVoice = senseConfig,
+                              tokens = tokensFile.absolutePath,
+                              numThreads = 4,
+                              debug = false,
+                              provider = "cpu",
+                          )
+                          recognizer = OfflineRecognizer(
+                              assetManager = null,
+                              config = OfflineRecognizerConfig(
+                                  featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+                                  modelConfig = modelConfig,
+                              ),
+                          )
+                          _statusText.value = "Ready"
+                          true
+                      }.getOrElse {
+                          _statusText.value = "Model load failed"
+                          false
+                      }
+                  }
+
+                  fun startOrSeek(
+                      videoUri: Uri,
+                      startPosMs: Long,
+                      srtCacheFile: File,
+                      positionProvider: () -> Long,
+                  ) {
+                      flushCacheSync()
+                      activeJob?.cancel()
+                      currentUri = videoUri
+                      lastSaveMs = 0L
+
+                      val cached = SubxCacheHelper.readBest(context, videoUri)
+                      if (_cues.value.isEmpty() && cached.isNotEmpty()) {
+                          _cues.value = cached
+                          val allTranslated = cached.all { !it.translatedText.isNullOrBlank() }
+                          AiSubtitleHook.progressPercent.value = if (allTranslated) 100 else 60
+                          _statusText.value = "Loaded (${cached.size})"
+                          if (allTranslated) return
+                      }
+
+                      if (recognizer == null && !reloadModelIfAvailable()) {
+                          _statusText.value = "Download SenseVoice in Settings"
+                          return
+                      }
+
+                      activeJob = scope.launch(Dispatchers.Default) {
+                          val totalDurMs = probeDurationMs(videoUri)
+                          var streamCompleted = false
+                          var firstSaved = false
+
+                          val translateChannel = Channel<SubtitleCue>(Channel.UNLIMITED)
+                          val translateJob = launch(Dispatchers.IO) {
+                              val history = ArrayDeque<String>(6)
+                              while (true) {
+                                  val first = translateChannel.receiveCatching().getOrNull() ?: break
+                                  val batch = mutableListOf(first)
+                                  withTimeoutOrNull(750L) {
+                                      while (batch.size < MAX_TRANSLATE_BATCH) {
+                                          val next = translateChannel.receiveCatching().getOrNull() ?: break
+                                          batch.add(next)
+                                      }
+                                  }
+                                  flushBatch(videoUri, batch.toList(), history, !firstSaved)
+                                  firstSaved = true
+                              }
+                          }
+
+                          if (_cues.value.isEmpty()) {
+                              AiSubtitleHook.progressPercent.value = 1
+                              _statusText.value = "Analyzing audio..."
+                          }
+
+                          _cues.value.filter { it.translatedText.isNullOrBlank() }.forEach {
+                              translateChannel.trySend(it)
+                          }
+
+                          try {
+                              extractor.extractSpeechSegments(
+                                  videoUri,
+                                  startPosMs,
+                                  positionProvider,
+                              ).collect { seg ->
+                                  val rec = recognizer ?: return@collect
+                                  if (totalDurMs > 0L) {
+                                      val pct = ((seg.endMs * 100L) / totalDurMs).toInt().coerceIn(1, 99)
+                                      if (pct > AiSubtitleHook.progressPercent.value) {
+                                          AiSubtitleHook.progressPercent.value = pct
+                                      }
+                                  }
+
+                                  val covered = _cues.value.any {
+                                      abs(it.startMs - seg.startMs) < 600L && !it.translatedText.isNullOrBlank()
+                                  }
+                                  if (covered) return@collect
+
+                                  val stream = rec.createStream()
+                                  val raw = try {
+                                      stream.acceptWaveform(seg.pcm16kMono, 16000)
+                                      rec.decode(stream)
+                                      rec.getResult(stream).text
+                                  } finally {
+                                      stream.release()
+                                  }
+                                  val cleanText = raw.replace(SENSE_TAGS, "").trim()
+                                  if (cleanText.isNotEmpty()) {
+                                      AiSubtitleHook.livePreviewLine.value = cleanText
+                                      _statusText.value = "Recognizing speech..."
+                                      val cue = SubtitleCue(
+                                          seg.startMs.toInt(),
+                                          seg.startMs,
+                                          seg.endMs,
+                                          cleanText,
+                                      )
+                                      upsertCue(cue)
+                                      translateChannel.trySend(cue)
+                                  }
+                              }
+                              streamCompleted = true
+                          } finally {
+                              translateChannel.close()
+                              withContext(NonCancellable) {
+                                  runCatching { translateJob.join() }
+                                  val finalCues = _cues.value
+                                  if (finalCues.isNotEmpty()) {
+                                      if (streamCompleted) {
+                                          AiSubtitleHook.progressPercent.value = 100
+                                          AiSubtitleHook.livePreviewLine.value = ""
+                                          _statusText.value = "Subtitle generation complete"
+                                      }
+                                      SubxCacheHelper.saveSnapshot(
+                                          context = context,
+                                          uri = videoUri,
+                                          cues = finalCues,
+                                          pct = AiSubtitleHook.progressPercent.value.coerceAtLeast(1),
+                                          done = streamCompleted,
+                                      )
+                                  }
+                              }
+                          }
+                      }
+                  }
+
+                  suspend fun awaitFinish() {
+                      activeJob?.join()
+                  }
+
+                  fun resetForNewVideo() {
+                      flushCacheSync()
+                      activeJob?.cancel()
+                      currentUri = null
+                      _cues.value = emptyList()
+                      AiSubtitleHook.progressPercent.value = 0
+                      AiSubtitleHook.livePreviewLine.value = ""
+                  }
+
+                  private fun flushCacheSync() {
+                      val u = currentUri ?: return
+                      val snap = _cues.value
+                      if (snap.isNotEmpty()) {
+                          SubxCacheHelper.saveSnapshot(
+                              context = context,
+                              uri = u,
+                              cues = snap,
+                              pct = AiSubtitleHook.progressPercent.value.coerceAtLeast(1),
+                              done = AiSubtitleHook.progressPercent.value >= 100,
+                          )
+                      }
+                  }
+
+                  private suspend fun flushBatch(
+                      videoUri: Uri,
+                      batch: List<SubtitleCue>,
+                      history: ArrayDeque<String>,
+                      forceSave: Boolean,
+                  ) {
+                      _statusText.value = "Translation in progress"
+                      val translatedMap = translator.translateBatchWithFallback(batch, history.toList())
+                      _cues.update { list ->
+                          list.map { c -> translatedMap[c.id]?.let { t -> c.copy(translatedText = t) } ?: c }
+                      }
+                      batch.forEach { c ->
+                          val tr = translatedMap[c.id]
+                          if (!tr.isNullOrBlank()) AiSubtitleHook.livePreviewLine.value = tr
+                          if (history.size >= 4) history.removeFirst()
+                          history.addLast("${c.sourceText} -> ${tr ?: ""}")
+                      }
+                      val now = System.currentTimeMillis()
+                      if (forceSave || now - lastSaveMs >= SRT_SAVE_INTERVAL_MS) {
+                          lastSaveMs = now
+                          SubxCacheHelper.saveSnapshot(
+                              context = context,
+                              uri = videoUri,
+                              cues = _cues.value,
+                              pct = AiSubtitleHook.progressPercent.value.coerceIn(1, 99),
+                              done = false,
+                          )
+                      }
+                  }
+
+                  private fun probeDurationMs(uri: Uri): Long = runCatching {
+                      val mmr = MediaMetadataRetriever()
+                      try {
+                          mmr.setDataSource(context, uri)
+                          mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                      } finally {
+                          runCatching { mmr.release() }
+                      }
+                  }.getOrDefault(0L)
+
+                  private fun upsertCue(cue: SubtitleCue) {
+                      _cues.update { cur -> (cur.filterNot { it.id == cue.id } + cue).sortedBy { it.startMs } }
+                  }
+
+                  @Synchronized
+                  fun release() {
+                      flushCacheSync()
+                      activeJob?.cancel()
+                      recognizer?.release()
+                      recognizer = null
+                  }
+              }
+              '''
+          )
+
+          # 4. FULL FILE: AiSubtitleOverlay.kt (ZERO top status pill + Frameless Floating L-Overlay + SubX Bottom Sheets)
+          write_full(
               "feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ai/AiSubtitleOverlay.kt",
               r'''
               package dev.anilbeesetti.nextplayer.feature.player.ai
@@ -506,7 +775,10 @@ jobs:
 
               @OptIn(ExperimentalMaterial3Api::class)
               @Composable
-              fun AiSubtitleOverlay(player: Player?, modifier: Modifier = Modifier) {
+              fun AiSubtitleOverlay(
+                  player: Player?,
+                  modifier: Modifier = Modifier,
+              ) {
                   val provider = AiSubtitleHook.provider ?: return
                   val enabled by provider.enabled.collectAsState()
                   val cues by provider.cues.collectAsState()
@@ -524,8 +796,7 @@ jobs:
                           onDispose { }
                       } else {
                           fun sync() {
-                              val uri = resolveMediaUri(player.currentMediaItem)
-                              if (uri != null) provider.onMediaChanged(uri)
+                              resolveMediaUri(player.currentMediaItem)?.let { provider.onMediaChanged(it) }
                           }
                           sync()
                           isPlaying = player.isPlaying
@@ -543,7 +814,9 @@ jobs:
                                   reason: Int,
                               ) {
                                   currentPosMs = newPosition.positionMs
-                                  if (reason == Player.DISCONTINUITY_REASON_SEEK) provider.onSeek(newPosition.positionMs)
+                                  if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                                      provider.onSeek(newPosition.positionMs)
+                                  }
                               }
                           }
                           player.addListener(listener)
@@ -665,7 +938,7 @@ jobs:
                                           val arm = 11.dp.toPx()
                                           val w = size.width - 3.dp.toPx()
                                           val h = size.height - 3.dp.toPx()
-                                          val col = Color.White.copy(alpha = 0.8f)
+                                          val col = Color.White.copy(alpha = 0.82f)
                                           drawLine(col, Offset(w - arm, h), Offset(w, h), sw, StrokeCap.Round)
                                           drawLine(col, Offset(w, h - arm), Offset(w, h), sw, StrokeCap.Round)
                                       }
@@ -916,170 +1189,135 @@ jobs:
               '''
           )
 
-          # 5. Patch SenseVoicePipeline.kt for live %, NonCancellable cache save & SubxCacheHelper
-          svp = Path("app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/asr/SenseVoicePipeline.kt")
-          s_txt = svp.read_text(encoding="utf-8")
-          if "SubxCacheHelper" not in s_txt:
-              s_txt = s_txt.replace(
-                  "import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue",
-                  "import android.media.MediaMetadataRetriever\nimport dev.anilbeesetti.nextplayer.aisubs.SubxCacheHelper\nimport dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue\nimport dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook\nimport kotlinx.coroutines.NonCancellable\nimport kotlinx.coroutines.withContext",
-              )
-              s_txt = re.sub(r"SRT_EXPORT_INTERVAL_MS\s*=\s*[0-9_]+L", "SRT_EXPORT_INTERVAL_MS = 3_500L", s_txt)
-              s_txt = s_txt.replace(
-                  "val cached = SrtCacheManager.loadFromSrt(srtCacheFile)",
-                  "val cached = SubxCacheHelper.readBest(context, videoUri)",
-              )
-              s_txt = s_txt.replace(
-                  "_cues.value = cached",
-                  "_cues.value = cached\n                AiSubtitleHook.progressPercent.value = 100",
-              )
-              s_txt = s_txt.replace(
-                  "activeJob = scope.launch(Dispatchers.Default) {",
-                  "val totalDurMs = runCatching { val m = MediaMetadataRetriever(); try { m.setDataSource(context, videoUri); m.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L } finally { runCatching { m.release() } } }.getOrDefault(0L)\n        if (_cues.value.isEmpty()) AiSubtitleHook.progressPercent.value = 1\n        activeJob = scope.launch(Dispatchers.Default) {",
-              )
-              s_txt = s_txt.replace(
-                  "translateChannel.trySend(cue)",
-                  "translateChannel.trySend(cue)\n                            AiSubtitleHook.livePreviewLine.value = text\n                            if (totalDurMs > 0L) AiSubtitleHook.progressPercent.value = ((seg.endMs * 100L) / totalDurMs).toInt().coerceIn(1, 99)",
-              )
-              s_txt = s_txt.replace(
-                  "SrtCacheManager.exportToSrt(snapshot, file)",
-                  "SrtCacheManager.exportToSrt(snapshot, file)\n            activeVideoUriForSave?.let { u -> SubxCacheHelper.saveSnapshot(context, u, snapshot, AiSubtitleHook.progressPercent.value, AiSubtitleHook.progressPercent.value >= 100) }",
-              )
-              s_txt = s_txt.replace(
-                  "private var lastSrtExportMs = 0L",
-                  "private var lastSrtExportMs = 0L\n    @Volatile private var activeVideoUriForSave: Uri? = null",
-              )
-              s_txt = s_txt.replace(
-                  "activeJob?.cancel()",
-                  "activeVideoUriForSave?.let { u -> if (_cues.value.isNotEmpty()) SubxCacheHelper.saveSnapshot(context, u, _cues.value, AiSubtitleHook.progressPercent.value, false) }\n        activeJob?.cancel()",
-                  1,
-              )
-              s_txt = s_txt.replace(
-                  "lastSrtExportMs = 0L",
-                  "lastSrtExportMs = 0L\n        activeVideoUriForSave = videoUri",
-              )
-              s_txt = s_txt.replace(
-                  "finally {\n                translateChannel.close()",
-                  "finally {\n                translateChannel.close()\n                withContext(NonCancellable) {\n                    runCatching { translateJob.join() }\n                    SubxCacheHelper.saveSnapshot(context, videoUri, _cues.value, AiSubtitleHook.progressPercent.value.coerceAtLeast(99), true)\n                    if (_cues.value.isNotEmpty()) AiSubtitleHook.progressPercent.value = 100\n                }",
-              )
-              svp.write_text(s_txt, encoding="utf-8")
-              print("Patched SenseVoicePipeline.kt")
+          # 5. FULL FILE: SubxDockButton.kt (Standalone file in same package as ControlsBottomView.kt -> zero import risk!)
+          write_full(
+              "feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/controls/SubxDockButton.kt",
+              r'''
+              package dev.anilbeesetti.nextplayer.feature.player.ui.controls
 
-          # 6. Patch AiSubtitleProviderImpl.kt for auto-start, floating persistence & SubX callbacks
-          prov = Path("app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/AiSubtitleProviderImpl.kt")
-          p_txt = prov.read_text(encoding="utf-8")
-          if "SubxCacheHelper" not in p_txt:
-              p_txt = p_txt.replace(
+              import androidx.compose.foundation.layout.PaddingValues
+              import androidx.compose.foundation.layout.padding
+              import androidx.compose.foundation.shape.CircleShape
+              import androidx.compose.material3.MaterialTheme
+              import androidx.compose.material3.Surface
+              import androidx.compose.material3.Text
+              import androidx.compose.runtime.Composable
+              import androidx.compose.runtime.collectAsState
+              import androidx.compose.runtime.getValue
+              import androidx.compose.ui.Modifier
+              import androidx.compose.ui.graphics.Color
+              import androidx.compose.ui.unit.dp
+              import dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook
+
+              @Composable
+              fun SubxDockButton(modifier: Modifier = Modifier) {
+                  val provider = AiSubtitleHook.provider ?: return
+                  val enabled by provider.enabled.collectAsState()
+                  val pct by AiSubtitleHook.progressPercent.collectAsState()
+                  val cues by provider.cues.collectAsState()
+
+                  val label = when {
+                      !enabled -> "✦ SubX Off"
+                      pct in 1..99 -> "✦ AI $pct%"
+                      cues.isNotEmpty() -> "✦ SubX ✓ (${cues.size})"
+                      else -> "✦ SubX AI"
+                  }
+                  val fg = if (enabled && pct >= 100 && cues.isNotEmpty()) {
+                      Color(0xFF6DD58C)
+                  } else {
+                      Color(0xFFA8C7FA)
+                  }
+                  Surface(
+                      onClick = { AiSubtitleHook.subxSheetOpen.value = true },
+                      shape = CircleShape,
+                      color = Color(0xB3181A1F),
+                      modifier = modifier,
+                  ) {
+                      Text(
+                          text = label,
+                          color = fg,
+                          style = MaterialTheme.typography.labelLarge,
+                          maxLines = 1,
+                          modifier = Modifier.padding(PaddingValues(horizontal = 12.dp, vertical = 6.dp)),
+                      )
+                  }
+              }
+              '''
+          )
+
+          # 6. Wire SubxDockButton() cleanly into ControlsBottomView.kt (same package -> zero import errors!)
+          ctrl_path = Path("feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/controls/ControlsBottomView.kt")
+          if ctrl_path.exists():
+              csrc = ctrl_path.read_text(encoding="utf-8")
+              if "SubxDockButton(" not in csrc:
+                  idx = csrc.rfind("Row(")
+                  if idx != -1:
+                      brace = csrc.find("{", idx)
+                      if brace != -1:
+                          csrc = csrc[:brace + 1] + "\n            SubxDockButton()\n" + csrc[brace + 1:]
+                          ctrl_path.write_text(csrc, encoding="utf-8")
+                          print("Wired SubxDockButton() into ControlsBottomView.kt")
+
+          # 7. Also add SubX Sheet launcher button inside AiSubtitleSettingsView.kt (top-right ✦ sparkle icon!)
+          sv_path = Path("feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/AiSubtitleSettingsView.kt")
+          if sv_path.exists():
+              sv = sv_path.read_text(encoding="utf-8")
+              if "subxSheetOpen.value = true" not in sv:
+                  pos = sv.find("val provider = AiSubtitleHook.provider")
+                  if pos != -1:
+                      col = sv.find("Column(", pos)
+                      if col != -1:
+                          br = sv.find("{", col)
+                          if br != -1:
+                              btn = '''
+                  androidx.compose.material3.Button(
+                      onClick = {
+                          dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook.subxSheetOpen.value = true
+                      },
+                      modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                  ) {
+                      androidx.compose.material3.Text("✦ เปิดเมนู SubX (ดู % สด / Cached / Export SRT·VTT·PDF)")
+                  }
+          '''
+                              sv = sv[:br + 1] + btn + sv[br + 1:]
+                              sv_path.write_text(sv, encoding="utf-8")
+                              print("Wired SubX button into AiSubtitleSettingsView.kt")
+
+          # 8. Wire SubxCacheHelper callbacks into AiSubtitleProviderImpl.kt cleanly
+          prov_path = Path("app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/AiSubtitleProviderImpl.kt")
+          ptxt = prov_path.read_text(encoding="utf-8")
+          if "SubxCacheHelper" not in ptxt:
+              ptxt = ptxt.replace(
                   "import dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleProvider",
-                  "import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue\nimport dev.anilbeesetti.nextplayer.core.common.AiBatchBridge\nimport dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook\nimport dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleProvider",
+                  "import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue\nimport dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook\nimport dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleProvider",
               )
-              p_txt = p_txt.replace("prefs.getBoolean(KEY_ENABLED, false)", "prefs.getBoolean(KEY_ENABLED, true)")
-              p_txt = p_txt.replace("prefs.getBoolean(KEY_CONSENT, false)", "prefs.getBoolean(KEY_CONSENT, true)")
-              p_txt = p_txt.replace(
-                  "init {",
-                  '''init {
-                      AiBatchBridge.queryCacheBadge = { uri -> SubxCacheHelper.badgeFor(appContext, uri) }
-                      AiSubtitleHook.listCached = { SubxCacheHelper.listUi(appContext, currentUri, _cues.value.size) }
-                      AiSubtitleHook.loadCached = { h ->
-                          val loaded = SubxCacheHelper.loadByHash(appContext, h)
-                          if (loaded.isNotEmpty()) {
-                              _cues.value = loaded.map { AiCue(it.startMs, it.endMs, it.sourceText, it.translatedText) }
-                              AiSubtitleHook.progressPercent.value = 100
-                          }
+              ptxt = ptxt.replace("prefs.getBoolean(KEY_ENABLED, false)", "prefs.getBoolean(KEY_ENABLED, true)")
+              ptxt = ptxt.replace("prefs.getBoolean(KEY_CONSENT, false)", "prefs.getBoolean(KEY_CONSENT, true)")
+              hook_wire = '''init {
+                  AiSubtitleHook.listCached = { SubxCacheHelper.listUi(appContext, currentUri, _cues.value.size) }
+                  AiSubtitleHook.loadCached = { h ->
+                      val loaded = SubxCacheHelper.loadByHash(appContext, h)
+                      if (loaded.isNotEmpty()) {
+                          _cues.value = loaded.map { AiCue(it.startMs, it.endMs, it.sourceText, it.translatedText) }
+                          AiSubtitleHook.progressPercent.value = 100
                       }
-                      AiSubtitleHook.deleteCached = { h -> SubxCacheHelper.deleteByHash(appContext, h) }
-                      AiSubtitleHook.exportSubtitle = { fmt ->
-                          val snap = _cues.value.mapIndexed { i, c -> SubtitleCue(i + 1, c.startMs, c.endMs, c.sourceText, c.translatedText) }
-                          SubxCacheHelper.export(appContext, currentUri, snap, fmt)
-                      }''',
-                  1,
-              )
-              p_txt = p_txt.replace(
-                  '.putBoolean("d_outline", value.outlineMode)',
-                  '.putBoolean("d_outline", value.outlineMode).putFloat("f_px", value.posXFraction).putFloat("f_py", value.posYFraction).putFloat("f_bw", value.boxWidthFraction).putFloat("f_fs", value.fontScale)',
-              )
-              p_txt = p_txt.replace(
-                  'outlineMode = prefs.getBoolean("d_outline", true),',
-                  'outlineMode = prefs.getBoolean("d_outline", true), posXFraction = prefs.getFloat("f_px", 0.5f), posYFraction = prefs.getFloat("f_py", 0.84f), boxWidthFraction = prefs.getFloat("f_bw", 0.84f), fontScale = prefs.getFloat("f_fs", 1.0f),',
-              )
-              prov.write_text(p_txt, encoding="utf-8")
-              print("Patched AiSubtitleProviderImpl.kt")
+                  }
+                  AiSubtitleHook.deleteCached = { h -> SubxCacheHelper.deleteByHash(appContext, h) }
+                  AiSubtitleHook.exportSubtitle = { fmt ->
+                      val snap = _cues.value.mapIndexed { i, c -> SubtitleCue(i + 1, c.startMs, c.endMs, c.sourceText, c.translatedText) }
+                      SubxCacheHelper.export(appContext, currentUri, snap, fmt)
+                  }'''
+              ptxt = ptxt.replace("init {", hook_wire, 1)
+              prov_path.write_text(ptxt, encoding="utf-8")
+              print("Wired SubxCacheHelper into AiSubtitleProviderImpl.kt")
 
-          # 7. Patch ControlsBottomView.kt: Add `✦ AI XX%` SubX pill right beside time counter on bottom bar
-          ctrl = Path("feature/player/src/main/java/dev/anilbeesetti/nextplayer/feature/player/ui/controls/ControlsBottomView.kt")
-          c_txt = ctrl.read_text(encoding="utf-8")
-          if "SubxDockPill" not in c_txt:
-              if "import androidx.compose.runtime.collectAsState" not in c_txt:
-                  c_txt = c_txt.replace("import androidx.compose.runtime.Composable", "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.collectAsState")
-              c_txt = c_txt.replace(
-                  "if (chaptersState.chapters.isNotEmpty()) {",
-                  "SubxDockPill()\n                        if (chaptersState.chapters.isNotEmpty()) {",
-              )
-              c_txt += '''
-          @Composable
-          private fun SubxDockPill() {
-              val provider = dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook.provider ?: return
-              val enabled by provider.enabled.collectAsState()
-              val pct by dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook.progressPercent.collectAsState()
-              val cues by provider.cues.collectAsState()
-              val label = when {
-                  !enabled -> "✦ SubX Off"
-                  pct in 1..99 -> "✦ AI $pct%"
-                  cues.isNotEmpty() -> "✦ SubX ✓ (${cues.size})"
-                  else -> "✦ SubX AI"
-              }
-              PlayerButton(
-                  onClick = { dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook.subxSheetOpen.value = true },
-                  containerColor = PlayerButtonBlackAlpha,
-                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-              ) {
-                  Text(
-                      text = label,
-                      color = if (enabled && pct >= 100 && cues.isNotEmpty()) androidx.compose.ui.graphics.Color(0xFF6DD58C) else androidx.compose.ui.graphics.Color(0xFFA8C7FA),
-                      style = MaterialTheme.typography.labelLarge,
-                      maxLines = 1,
-                  )
-              }
-          }
-          '''
-              ctrl.write_text(c_txt, encoding="utf-8")
-              print("Patched ControlsBottomView.kt")
+          # 9. Tune VAD sensitivity for whispered CJK dialogue
+          ext_path = Path("app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/asr/Mp4PcmLookAheadExtractor.kt")
+          if ext_path.exists():
+              ext_path.write_text(ext_path.read_text(encoding="utf-8").replace("0.012f", "0.0045f"), encoding="utf-8")
 
-          # 8. Patch VideoItem.kt: Show green `✓ SubX` chip on cached videos in picker
-          vid = Path("feature/videopicker/src/main/java/dev/anilbeesetti/nextplayer/feature/videopicker/composables/VideoItem.kt")
-          v_txt = vid.read_text(encoding="utf-8")
-          if "SubxThumbChip" not in v_txt:
-              if "import androidx.compose.runtime.collectAsState" not in v_txt:
-                  v_txt = v_txt.replace("import androidx.compose.runtime.Composable", "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.collectAsState")
-              v_txt = v_txt.replace(
-                  "if (isNew) {",
-                  "SubxThumbChip(video.uriString, Modifier.padding(5.dp).align(Alignment.TopEnd))\n        if (isNew) {",
-              )
-              v_txt += '''
-          @Composable
-          private fun SubxThumbChip(uriString: String, modifier: Modifier = Modifier) {
-              val ver by dev.anilbeesetti.nextplayer.core.common.AiBatchBridge.cacheVersion.collectAsState()
-              val badge = remember(uriString, ver) {
-                  runCatching { dev.anilbeesetti.nextplayer.core.common.AiBatchBridge.queryCacheBadge?.invoke(uriString.toUri()) }.getOrNull()
-              } ?: return
-              InfoChip(
-                  text = if (badge.isComplete) "✓ SubX" else "AI ${badge.progressPercent}%",
-                  modifier = modifier,
-                  backgroundColor = androidx.compose.ui.graphics.Color(0xDD1E3A28),
-                  contentColor = androidx.compose.ui.graphics.Color(0xFF6DD58C),
-                  shape = MaterialTheme.shapes.extraSmall,
-              )
-          }
-          '''
-              vid.write_text(v_txt, encoding="utf-8")
-              print("Patched VideoItem.kt")
-
-          # 9. Tune VAD threshold for quiet/whispered CJK dialogue
-          ext = Path("app/src/main/java/dev/anilbeesetti/nextplayer/aisubs/asr/Mp4PcmLookAheadExtractor.kt")
-          if ext.exists():
-              ext.write_text(ext.read_text(encoding="utf-8").replace("0.012f", "0.0045f"), encoding="utf-8")
           PYEOF
-          python3 /tmp/apply_subx_v24.py
+          python3 /tmp/apply_subx_v25.py
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -1099,43 +1337,53 @@ jobs:
       - name: Format Kotlin code with ktlintFormat
         run: ./gradlew ktlintFormat --no-daemon || true
 
-      - name: Build SubX Auto v0.24.0 APK
+      - name: Build SubX Auto v0.25.0 APK
         run: ./gradlew :app:assembleDebug --stacktrace --no-daemon
 
-      - name: Commit upgraded source back to main
+      - name: Commit clean upgraded source back to main
         if: github.ref == 'refs/heads/main'
         run: |
           if [ -n "$(git status --porcelain)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -A
-            git commit -m "feat(subx): v0.24.0 clean overlay, bottom dock SubX pill & persistent cache [skip ci]"
+            git commit -m "feat(subx): v0.25.0 full-file clean SubX UI, frameless L-overlay & auto cache [skip ci]"
             git push origin HEAD:main || true
           fi
 
       - name: Package clean APKs
         run: |
           mkdir -p release-assets
-          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk release-assets/NextPlayer-SubX-Auto-v0.24.0-arm64-v8a.apk
-          cp app/build/outputs/apk/debug/app-universal-debug.apk release-assets/NextPlayer-SubX-Auto-v0.24.0-universal.apk
+          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk release-assets/NextPlayer-SubX-Auto-v0.25.0-arm64-v8a.apk
+          cp app/build/outputs/apk/debug/app-universal-debug.apk release-assets/NextPlayer-SubX-Auto-v0.25.0-universal.apk
           cd release-assets
           sha256sum *.apk > SHA256SUMS.txt
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NextPlayer-SubX-Auto-v0.25.0-APKs
+          path: release-assets/*
+          retention-days: 30
 
       - name: Publish Direct Download to GitHub Releases
         uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tag_name: v0.24.0-subx-auto
-          name: "NextPlayer-Sub v0.24.0 (SubX Clean Screen & Auto Cache)"
+          tag_name: v0.25.0-subx-auto
+          name: "NextPlayer-Sub v0.25.0 (SubX Clean Screen & Full Auto)"
           body: |
-            ## NextPlayer-Sub v0.24.0 — SubX Auto Edition
-            - ลบป้ายสีดำด้านบนจอออก 100%
-            - แตะหน้าจอแล้วกดปุ่ม `✦ AI XX%` ข้างตัวเลขเวลาด้านล่างซ้ายเพื่อเปิดแผ่นเมนู SubX, คลัง Cached และส่งออก SRT/VTT/TXT/PDF
-            - ซับลอยไร้เส้นกรอบ ลากย้ายได้ทั่วจอ พร้อมมุมตัว L ขวาล่างสำหรับดึงขยายขนาด
+            ## NextPlayer-Sub v0.25.0 — SubX Auto Edition (Full-File Clean Build)
+            - **ลบป้ายสีดำด้านบนจอออก 100%:** ไม่มีอะไรบังภาพวิดีโอหรือจอเล็ก (PiP) อีกต่อไป
+            - **ปุ่มฟังก์ชัน SubX กดได้ 2 จุด:**
+              1. แตะหน้าจอ 1 ครั้ง -> กดปุ่ม **`✦ AI XX%` / `✦ SubX ✓`** บนแท่นควบคุมด้านล่างซ้าย
+              2. หรือแตะไอคอนรูปดาว **`✦`** มุมขวาบนของจอเล่นวิดีโอ
+            - **แผ่นเมนู Subtitles + คลัง `Cached subtitles` + ส่งออก `SRT / VTT / TXT / PDF`** ลงโฟลเดอร์ `Download/SubXPlayer/Exports`
+            - **Floating Overlay ไร้เส้นกรอบ + มุมตัว `L` ขวาล่าง:** ลากย้ายซับได้ทั่วทั้งจอ และดึงตัว `L` เพื่อย่อ-ขยายขนาด
           files: |
-            release-assets/NextPlayer-SubX-Auto-v0.24.0-arm64-v8a.apk
-            release-assets/NextPlayer-SubX-Auto-v0.24.0-universal.apk
+            release-assets/NextPlayer-SubX-Auto-v0.25.0-arm64-v8a.apk
+            release-assets/NextPlayer-SubX-Auto-v0.25.0-universal.apk
             release-assets/SHA256SUMS.txt
           draft: false
           prerelease: false
