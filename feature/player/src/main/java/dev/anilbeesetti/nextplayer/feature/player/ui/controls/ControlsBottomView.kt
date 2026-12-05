@@ -231,6 +231,8 @@ fun ControlsBottomView(
                     alignment = controlsAlignment,
                 ),
             ) {
+            SubxDockButton()
+
                 PlayerButton(onClick = onLockControlsClick) {
                     Icon(
                         painter = painterResource(R.drawable.ic_lock_open),

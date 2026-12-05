@@ -84,6 +84,15 @@ fun AiSubtitleControls(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        androidx.compose.material3.Button(
+            onClick = {
+                dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook.subxSheetOpen.value = true
+            },
+            modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+        ) {
+            androidx.compose.material3.Text("✦ เปิดเมนู SubX (ดู % สด / Cached / Export SRT·VTT·PDF)")
+        }
+
         SwitchRow(
             "เปิดซับ AI (ถอดเสียง + แปลไทย)",
             enabled,

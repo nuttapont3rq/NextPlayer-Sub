@@ -31,7 +31,7 @@ class Mp4PcmLookAheadExtractor(
     companion object {
         private const val TARGET_SAMPLE_RATE = 16_000
         private const val CODEC_TIMEOUT_US = 10_000L
-        private const val ENERGY_THRESHOLD = 0.012f
+        private const val ENERGY_THRESHOLD = 0.0045f
         private const val MIN_SPEECH_MS = 350L
         private const val MAX_SEGMENT_MS = 8_000L
         private const val SILENCE_HANGOVER_MS = 380L

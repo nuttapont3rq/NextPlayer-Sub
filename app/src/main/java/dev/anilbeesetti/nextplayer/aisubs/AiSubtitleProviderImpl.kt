@@ -9,9 +9,11 @@ import dev.anilbeesetti.nextplayer.aisubs.data.settings.ApiKeySettingsStore
 import dev.anilbeesetti.nextplayer.aisubs.data.translation.HybridGroqTranslator
 import dev.anilbeesetti.nextplayer.aisubs.data.translation.MlKitOfflineTranslator
 import dev.anilbeesetti.nextplayer.aisubs.domain.model.SrtCacheRepository
+import dev.anilbeesetti.nextplayer.aisubs.domain.model.SubtitleCue
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiCue
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiDisplaySettings
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiKeySettings
+import dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleHook
 import dev.anilbeesetti.nextplayer.feature.player.ai.AiSubtitleProvider
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -79,6 +81,54 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
     override val status: StateFlow<String> = _status.asStateFlow()
 
     init {
+        AiSubtitleHook.listCached =
+            {
+                SubxCacheHelper.listUi(
+                    appContext,
+                    currentUri,
+                    _cues.value.size,
+                )
+            }
+        AiSubtitleHook.loadCached = { h ->
+            val loaded = SubxCacheHelper.loadByHash(
+                appContext,
+                h,
+            )
+            if (loaded.isNotEmpty()) {
+                _cues.value = loaded.map {
+                    AiCue(
+                        it.startMs,
+                        it.endMs,
+                        it.sourceText,
+                        it.translatedText,
+                    )
+                }
+                AiSubtitleHook.progressPercent.value = 100
+            }
+        }
+        AiSubtitleHook.deleteCached = { h ->
+            SubxCacheHelper.deleteByHash(
+                appContext,
+                h,
+            )
+        }
+        AiSubtitleHook.exportSubtitle = { fmt ->
+            val snap = _cues.value.mapIndexed { i, c ->
+                SubtitleCue(
+                    i + 1,
+                    c.startMs,
+                    c.endMs,
+                    c.sourceText,
+                    c.translatedText,
+                )
+            }
+            SubxCacheHelper.export(
+                appContext,
+                currentUri,
+                snap,
+                fmt,
+            )
+        }
         // Every status change (incl. HTTP/translation errors) goes to the log screen.
         scope.launch {
             _status.collect { st ->
