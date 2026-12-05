@@ -334,6 +334,7 @@ class AiSubtitleProviderImpl(context: Context) : AiSubtitleProvider {
     }
 
     private fun scheduleDetach() {
+        if (_enabled.value) return
         if (currentUri == null) return
         detachJob?.cancel()
         detachJob = scope.launch {

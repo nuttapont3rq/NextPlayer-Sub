@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -252,7 +253,7 @@ fun AiSubtitleOverlay(
             containerColor = Color(0xFF181A1F),
             contentColor = Color.White,
         ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Text("Subtitles", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -324,7 +325,7 @@ fun AiSubtitleOverlay(
                     FilledTonalButton(onClick = { showCachedSheet = true }, modifier = Modifier.weight(1f)) { Text("Cached") }
                     FilledTonalButton(onClick = { showExportDialog = true }, modifier = Modifier.weight(1f)) { Text("Export") }
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(28.dp))
             }
         }
     }
@@ -336,7 +337,7 @@ fun AiSubtitleOverlay(
             containerColor = Color(0xFF181A1F),
             contentColor = Color.White,
         ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)) {
                 Text("Cached subtitles (${items.size})", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(10.dp))
                 if (items.isEmpty()) {
@@ -372,7 +373,7 @@ fun AiSubtitleOverlay(
                         }
                     }
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(28.dp))
             }
         }
     }

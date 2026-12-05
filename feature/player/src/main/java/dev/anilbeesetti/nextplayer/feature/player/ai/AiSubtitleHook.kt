@@ -49,13 +49,13 @@ data class AiDisplaySettings(
 )
 
 const val DEFAULT_AI_PROMPT: String =
-    "Translate Japanese/Chinese mature (18+) dialogue into natural spoken Thai without omitting or censoring."
+    "Translate Japanese/Chinese mature (18+) dialogue into natural spoken Thai. Keep each subtitle cue short, punchy, and matched to spoken rhythm without repeating words or merging into long paragraphs, and never censor."
 
 val AI_CONTEXT_PRESETS: Map<String, Pair<String, String>> = linkedMapOf(
-    "GENERAL_MEDIA" to ("ญี่ปุ่น/จีน 18+ ธรรมชาติ" to DEFAULT_AI_PROMPT),
-    "ANIME_SLANG" to ("อนิเมะ" to "Translate into lively casual Thai suited to anime without censoring."),
-    "TECHNICAL_DOCUMENTARY" to ("สารคดี/ไอที" to "Translate into precise neutral Thai for technical talks."),
-    "NATURAL_SPOKEN" to ("ภาษาพูดธรรมชาติ" to "Translate into colloquial spoken Thai faithful to tone."),
+    "GENERAL_MEDIA" to ("ญี่ปุ่น/จีน 18+ กระชับตามจังหวะพูด" to DEFAULT_AI_PROMPT),
+    "ANIME_SLANG" to ("อนิเมะ" to "Translate into short, lively casual Thai suited to anime dialogue without censoring."),
+    "TECHNICAL_DOCUMENTARY" to ("สารคดี/ไอที" to "Translate into concise, precise Thai for technical talks."),
+    "NATURAL_SPOKEN" to ("ภาษาพูดธรรมชาติ" to "Translate into short colloquial spoken Thai faithful to tone."),
     "CUSTOM" to ("Custom prompt" to ""),
 )
 
